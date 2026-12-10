@@ -1,0 +1,55 @@
+{
+  "n": 22956,
+  "method": "sd=(hi-lo)/(2*1.96)*sqrt(n), normality assumed",
+  "rows": [
+    {
+      "comparison": "Elo vs Pinnacle opening",
+      "implied_sd": 0.17851652348061,
+      "se": 0.0011782306403550812,
+      "step_4se": 0.004712922561420325,
+      "mde_80": 0.005704521468343161
+    },
+    {
+      "comparison": "Dixon-Coles vs Pinnacle opening",
+      "implied_sd": 0.43395620199664303,
+      "se": 0.002864163405132073,
+      "step_4se": 0.011456653620528293,
+      "mde_80": 0.013867133542287444
+    },
+    {
+      "comparison": "LightGBM vs Pinnacle opening",
+      "implied_sd": 0.10650978315169934,
+      "se": 0.0007029774474660228,
+      "step_4se": 0.0028119097898640913,
+      "mde_80": 0.003403535609651496
+    },
+    {
+      "comparison": "Linear stacking (M10) vs Pinnacle opening",
+      "implied_sd": 0.16028661327518914,
+      "se": 0.001057911028723827,
+      "step_4se": 0.004231644114895308,
+      "mde_80": 0.005121982036669281
+    },
+    {
+      "comparison": "Log-pool ensemble vs Pinnacle opening",
+      "implied_sd": 0.02445140622308787,
+      "se": 0.0001613822376220554,
+      "step_4se": 0.0006455289504882216,
+      "mde_80": 0.0007813482416709433
+    },
+    {
+      "comparison": "Pinnacle closing vs Pinnacle opening",
+      "implied_sd": 0.08142466872896198,
+      "se": 0.0005374126591012493,
+      "step_4se": 0.002149650636404997,
+      "mde_80": 0.0026019371303046086
+    },
+    {
+      "comparison": "Closing line + all models vs Pinnacle opening",
+      "implied_sd": 0.09071925145461499,
+      "se": 0.0005987580289480293,
+      "step_4se": 0.0023950321157921173,
+      "mde_80": 0.0028989468729547787
+    }
+  ]
+}

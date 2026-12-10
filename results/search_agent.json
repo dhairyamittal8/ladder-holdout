@@ -1,0 +1,55 @@
+{
+  "synthetic": true,
+  "n": 22956,
+  "assumed": {
+    "sigma_p": 0.05,
+    "jitter": 0.0004,
+    "p_real": 0.03,
+    "real_gain": 0.002,
+    "k": 200,
+    "trials": 100,
+    "se": 0.00033000604576613815
+  },
+  "rows": [
+    {
+      "policy": "greedy (step 0)",
+      "step": 0.0,
+      "accepted_mean": 104.01,
+      "claimed_gain_mean": 0.05299207997836512,
+      "true_gain_mean": 0.03639646377254479,
+      "optimism_mean": 0.016595616205820344,
+      "optimism_sd": 0.0033620986043487867,
+      "runs_with_negative_true_gain": 0
+    },
+    {
+      "policy": "gate 2 SE",
+      "step": 0.0006600120915322763,
+      "accepted_mean": 26.35,
+      "claimed_gain_mean": 0.02962134266796856,
+      "true_gain_mean": 0.023228715338555427,
+      "optimism_mean": 0.006392627329413139,
+      "optimism_sd": 0.002281521440244607,
+      "runs_with_negative_true_gain": 0
+    },
+    {
+      "policy": "gate 3 SE",
+      "step": 0.0009900181372984145,
+      "accepted_mean": 11.9,
+      "claimed_gain_mean": 0.018503438986107366,
+      "true_gain_mean": 0.016350664555819003,
+      "optimism_mean": 0.0021527744302883623,
+      "optimism_sd": 0.001506273975753228,
+      "runs_with_negative_true_gain": 0
+    },
+    {
+      "policy": "gate 4 SE",
+      "step": 0.0013200241830645526,
+      "accepted_mean": 7.28,
+      "claimed_gain_mean": 0.013939455373161679,
+      "true_gain_mean": 0.013281715396749636,
+      "optimism_mean": 0.000657739976412039,
+      "optimism_sd": 0.0016365993005758646,
+      "runs_with_negative_true_gain": 0
+    }
+  ]
+}

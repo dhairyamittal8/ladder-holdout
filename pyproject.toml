@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ladder-holdout"
+version = "0.3.1"
+description = "Holdout oracle for autonomous research agents: committed labels, Ladder and paired-difference gates, hash-chained query log."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Dhairya Mittal" }]
+dependencies = ["numpy>=1.24"]
+
+[project.scripts]
+ladder-holdout = "ladder_holdout.cli:main"
+
+[project.optional-dependencies]
+dev = ["pytest>=7"]
+data = ["pandas>=2.0"]
+
+[tool.setuptools.packages.find]
+include = ["ladder_holdout*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

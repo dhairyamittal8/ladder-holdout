@@ -1,0 +1,179 @@
+{
+  "synthetic": true,
+  "n": 22956,
+  "sigma_d_assumed": 0.15,
+  "se": 0.0009900181372984145,
+  "trials": 20000,
+  "false_accept": [
+    {
+      "k": 10,
+      "step_in_SE": 2,
+      "step": 0.001980036274596829,
+      "false_accept_sim": 0.2047,
+      "false_accept_closed_form": 0.20556895983294143
+    },
+    {
+      "k": 10,
+      "step_in_SE": 3,
+      "step": 0.0029700544118952434,
+      "false_accept_sim": 0.01345,
+      "false_accept_closed_form": 0.013417274686916336
+    },
+    {
+      "k": 10,
+      "step_in_SE": 4,
+      "step": 0.003960072549193658,
+      "false_accept_sim": 0.0004,
+      "false_accept_closed_form": 0.0003166672841030671
+    },
+    {
+      "k": 10,
+      "step_in_SE": 5,
+      "step": 0.004950090686492072,
+      "false_accept_sim": 0.0,
+      "false_accept_closed_form": 2.8665120216375684e-06
+    },
+    {
+      "k": 50,
+      "step_in_SE": 2,
+      "step": 0.001980036274596829,
+      "false_accept_sim": 0.6843,
+      "false_accept_closed_form": 0.6835675430863252
+    },
+    {
+      "k": 50,
+      "step_in_SE": 3,
+      "step": 0.0029700544118952434,
+      "false_accept_sim": 0.0672,
+      "false_accept_closed_form": 0.06531013344259928
+    },
+    {
+      "k": 50,
+      "step_in_SE": 4,
+      "step": 0.003960072549193658,
+      "false_accept_sim": 0.0014,
+      "false_accept_closed_form": 0.0015823339563247885
+    },
+    {
+      "k": 50,
+      "step_in_SE": 5,
+      "step": 0.004950090686492072,
+      "false_accept_sim": 0.0,
+      "false_accept_closed_form": 1.4332477939471566e-05
+    },
+    {
+      "k": 200,
+      "step_in_SE": 2,
+      "step": 0.001980036274596829,
+      "false_accept_sim": 0.98945,
+      "false_accept_closed_form": 0.9899740832721199
+    },
+    {
+      "k": 200,
+      "step_in_SE": 3,
+      "step": 0.0029700544118952434,
+      "false_accept_sim": 0.2363,
+      "false_accept_closed_form": 0.23674415774347657
+    },
+    {
+      "k": 200,
+      "step_in_SE": 4,
+      "step": 0.003960072549193658,
+      "false_accept_sim": 0.0066,
+      "false_accept_closed_form": 0.0063143289818035075
+    },
+    {
+      "k": 200,
+      "step_in_SE": 5,
+      "step": 0.004950090686492072,
+      "false_accept_sim": 0.0,
+      "false_accept_closed_form": 5.732867925012375e-05
+    }
+  ],
+  "power": [
+    {
+      "step_in_SE": 2,
+      "step": 0.001980036274596829,
+      "true_gain": 0.002,
+      "accept_sim": 0.5065,
+      "accept_closed_form": 0.50804412981418
+    },
+    {
+      "step_in_SE": 2,
+      "step": 0.001980036274596829,
+      "true_gain": 0.004,
+      "accept_sim": 0.97955,
+      "accept_closed_form": 0.9793412666037731
+    },
+    {
+      "step_in_SE": 2,
+      "step": 0.001980036274596829,
+      "true_gain": 0.006,
+      "accept_sim": 1.0,
+      "accept_closed_form": 0.9999755156100723
+    },
+    {
+      "step_in_SE": 3,
+      "step": 0.0029700544118952434,
+      "true_gain": 0.002,
+      "accept_sim": 0.1632,
+      "accept_closed_form": 0.1635837885958707
+    },
+    {
+      "step_in_SE": 3,
+      "step": 0.0029700544118952434,
+      "true_gain": 0.004,
+      "accept_sim": 0.8456,
+      "accept_closed_form": 0.8509066990599892
+    },
+    {
+      "step_in_SE": 3,
+      "step": 0.0029700544118952434,
+      "true_gain": 0.006,
+      "accept_sim": 0.9988,
+      "accept_closed_form": 0.998895142857201
+    },
+    {
+      "step_in_SE": 4,
+      "step": 0.003960072549193658,
+      "true_gain": 0.002,
+      "accept_sim": 0.02455,
+      "accept_closed_form": 0.023861036622974268
+    },
+    {
+      "step_in_SE": 4,
+      "step": 0.003960072549193658,
+      "true_gain": 0.004,
+      "accept_sim": 0.5213,
+      "accept_closed_form": 0.5160849894387437
+    },
+    {
+      "step_in_SE": 4,
+      "step": 0.003960072549193658,
+      "true_gain": 0.006,
+      "accept_sim": 0.9814,
+      "accept_closed_form": 0.9803243797183001
+    },
+    {
+      "step_in_SE": 5,
+      "step": 0.004950090686492072,
+      "true_gain": 0.002,
+      "accept_sim": 0.00135,
+      "accept_closed_form": 0.0014420184721698455
+    },
+    {
+      "step_in_SE": 5,
+      "step": 0.004950090686492072,
+      "true_gain": 0.004,
+      "accept_sim": 0.1658,
+      "accept_closed_form": 0.16861066816789122
+    },
+    {
+      "step_in_SE": 5,
+      "step": 0.004950090686492072,
+      "true_gain": 0.006,
+      "accept_sim": 0.8524,
+      "accept_closed_form": 0.8555402749229548
+    }
+  ]
+}

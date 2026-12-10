@@ -1,0 +1,10 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+title: "ladder-holdout"
+version: 0.3.1
+authors:
+  - family-names: Mittal
+    given-names: Dhairya
+license: MIT
+repository-code: "https://github.com/dhairyamittal8/ladder-holdout"
+abstract: "Committed-holdout oracle, paired-difference gate, read-only market comparison and bet-log auditor for model search."

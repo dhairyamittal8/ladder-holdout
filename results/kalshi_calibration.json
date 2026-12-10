@@ -1,0 +1,126 @@
+{
+ "holdout_mean_scaled_diff_ci95_event_bootstrap": [
+  -0.00032446881906300146,
+  0.002917609343753949
+ ],
+ "series": [
+  "KXHIGHNY",
+  "KXHIGHCHI",
+  "KXHIGHMIA",
+  "KXHIGHAUS",
+  "KXHIGHLAX",
+  "KXHIGHDEN"
+ ],
+ "n_markets": 2448,
+ "n_events_dev": 245,
+ "n_events_holdout": 163,
+ "split_close_time": "2026-11-12T09:00:00Z",
+ "calibration_all": [
+  {
+   "price_bin": [
+    0,
+    0.05
+   ],
+   "n": 1209,
+   "mean_price": 0.014462365591397849,
+   "yes_rate": 0.009098428453267164,
+   "gap_yes_rate_minus_price": -0.005363937138130685,
+   "gap_ci95_event_bootstrap": [
+    -0.010164488379117877,
+    0.00020027720051642804
+   ]
+  },
+  {
+   "price_bin": [
+    0.05,
+    0.15
+   ],
+   "n": 348,
+   "mean_price": 0.09202586206896551,
+   "yes_rate": 0.07471264367816093,
+   "gap_yes_rate_minus_price": -0.01731321839080459,
+   "gap_ci95_event_bootstrap": [
+    -0.04277562789119067,
+    0.011810748297269587
+   ]
+  },
+  {
+   "price_bin": [
+    0.15,
+    0.35
+   ],
+   "n": 386,
+   "mean_price": 0.24775906735751296,
+   "yes_rate": 0.22538860103626943,
+   "gap_yes_rate_minus_price": -0.022370466321243537,
+   "gap_ci95_event_bootstrap": [
+    -0.061641633858267694,
+    0.01831979479101485
+   ]
+  },
+  {
+   "price_bin": [
+    0.35,
+    0.65
+   ],
+   "n": 425,
+   "mean_price": 0.4949294117647059,
+   "yes_rate": 0.5152941176470588,
+   "gap_yes_rate_minus_price": 0.020364705882352896,
+   "gap_ci95_event_bootstrap": [
+    -0.017652571649010892,
+    0.05690019909165324
+   ]
+  },
+  {
+   "price_bin": [
+    0.65,
+    0.85
+   ],
+   "n": 68,
+   "mean_price": 0.7088235294117647,
+   "yes_rate": 0.7794117647058824,
+   "gap_yes_rate_minus_price": 0.07058823529411762,
+   "gap_ci95_event_bootstrap": [
+    -0.03123194444444439,
+    0.17079731037151685
+   ]
+  },
+  {
+   "price_bin": [
+    0.85,
+    0.95
+   ],
+   "n": 10,
+   "mean_price": 0.899,
+   "yes_rate": 1.0,
+   "gap_yes_rate_minus_price": 0.10099999999999998,
+   "gap_ci95_event_bootstrap": [
+    0.08100000000000007,
+    0.11954640151515147
+   ]
+  },
+  {
+   "price_bin": [
+    0.95,
+    1.0
+   ],
+   "n": 2,
+   "mean_price": 0.9724999999999999,
+   "yes_rate": 1.0,
+   "gap_yes_rate_minus_price": 0.02750000000000008,
+   "gap_ci95_event_bootstrap": [
+    0.0050000000000000044,
+    0.050000000000000155
+   ]
+  }
+ ],
+ "recalibration_weights_intercept_slope": [
+  0.20956286352435524,
+  1.3266509016278336
+ ],
+ "holdout_mean_scaled_diff_event_level": 0.0012205323319051883,
+ "gate_step_scaled": 0.003050660263738611,
+ "gate_accepted": false,
+ "released_gain_scaled": 0.0
+}

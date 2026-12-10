@@ -1,0 +1,84 @@
+{
+ "n_dev": 9401,
+ "n_holdout": 4608,
+ "mean_log_loss_holdout": {
+  "pinnacle": 0.9742078982748201,
+  "elo": 1.0011484404456974,
+  "blend_0.1": 0.9752342110047935,
+  "blend_0.3": 0.9783878669314553
+ },
+ "candidates": {
+  "elo": {
+   "step_log_loss": 0.013562024732824763,
+   "gate_accepted": false,
+   "released_gain_log_loss": 0.0,
+   "true_holdout_gain_vs_pinnacle": -0.026940542170877366,
+   "naive_betting": {
+    "threshold_0.0": {
+     "bets": 5040,
+     "roi": -0.14168650793650794,
+     "roi_ci95": [
+      -0.18519960317460316,
+      -0.0975354166666667
+     ]
+    },
+    "threshold_0.05": {
+     "bets": 3710,
+     "roi": -0.16677628032345013,
+     "roi_ci95": [
+      -0.21630788409703505,
+      -0.11575741239892184
+     ]
+    }
+   }
+  },
+  "blend_0.1": {
+   "step_log_loss": 0.0013352716755514844,
+   "gate_accepted": false,
+   "released_gain_log_loss": 0.0,
+   "true_holdout_gain_vs_pinnacle": -0.0010263127299736468,
+   "naive_betting": {
+    "threshold_0.0": {
+     "bets": 364,
+     "roi": -0.27478021978021977,
+     "roi_ci95": [
+      -0.4782706043956044,
+      -0.04619917582417592
+     ]
+    },
+    "threshold_0.05": {
+     "bets": 39,
+     "roi": 0.1974358974358975,
+     "roi_ci95": [
+      -0.8446153846153845,
+      1.741794871794872
+     ]
+    }
+   }
+  },
+  "blend_0.3": {
+   "step_log_loss": 0.004009102169720638,
+   "gate_accepted": false,
+   "released_gain_log_loss": 0.0,
+   "true_holdout_gain_vs_pinnacle": -0.004179968656635471,
+   "naive_betting": {
+    "threshold_0.0": {
+     "bets": 2501,
+     "roi": -0.185577768892443,
+     "roi_ci95": [
+      -0.24964464214314275,
+      -0.12097111155537786
+     ]
+    },
+    "threshold_0.05": {
+     "bets": 866,
+     "roi": -0.30033487297921474,
+     "roi_ci95": [
+      -0.4171610854503464,
+      -0.17264260969976905
+     ]
+    }
+   }
+  }
+ }
+}
