@@ -21,6 +21,7 @@ from .ladder import (
 from .ledger import PrecommitLedger, verify_certificate
 from .multiple import Leaderboard, OnlineEFDR, e_bh
 from .paired_gate import GateResult, PairedGate
+from .plan import plan
 from .referee import referee
 from .report import html_report
 
@@ -47,6 +48,7 @@ __all__ = [
     "e_bh",
     "edge_map",
     "html_report",
+    "plan",
     "EdgeOnsetDetector",
     "kelly_fractions",
     "PrecommitLedger",

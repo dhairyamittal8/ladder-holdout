@@ -77,13 +77,13 @@ def run_gate(path: str, kind: str, step_log_loss: float | None, max_queries: int
             "released_gain_log_loss": res.released_gain * max_log_loss(), "mean_holdout_diff_log_loss": float(hold_d.mean() * max_log_loss()), "log": gate.log}
 
 
-def _load_referee(path: str):
+def _load_referee(path: str, need_outcome: bool = True):
     rows = list(csv.DictReader(open(path, newline="")))
     if not rows:
         raise SystemExit("empty CSV")
     cols = list(rows[0].keys())
     sfx = [c[len("model_"):] for c in cols if c.startswith("model_")]
-    if len(sfx) < 2 or "outcome" not in cols:
+    if len(sfx) < 2 or (need_outcome and "outcome" not in cols):
         raise SystemExit("need an `outcome` column and at least two `model_<k>` columns (optional `period`, e.g. the season)")
     if all(f"odds_{k}" in cols for k in sfx):
         mk, kw = "odds_", "odds"
@@ -93,7 +93,7 @@ def _load_referee(path: str):
         raise SystemExit(f"need odds_<k> or market_<k> columns for every model suffix {sfx}")
     p = np.array([[float(r[f"model_{k}"]) for k in sfx] for r in rows])
     m = np.array([[float(r[mk + k]) for k in sfx] for r in rows])
-    y = np.array([int(r["outcome"]) for r in rows])
+    y = np.array([int(r["outcome"]) for r in rows]) if "outcome" in cols else None
     out = {kw: m}
     if "period" in cols:
         out["periods"] = [r["period"] for r in rows]
@@ -348,7 +348,42 @@ def main(argv=None) -> int:
     rp.add_argument("--null", choices=["point", "power", "shin", "robust"], default="robust")
     rp.add_argument("--max-changes", type=int, default=0)
     rp.add_argument("--alpha", type=float, default=0.05)
+    pl = sub.add_parser("plan", help="how many events until a yes, if the model is right, half right, or has no edge")
+    pl.add_argument("csv", help="model_<k> and odds_<k> (or market_<k>) for representative events; outcome not needed")
+    pl.add_argument("--horizon", type=int, help="events to plan for (default: the rows, cycled if larger)")
+    pl.add_argument("--null", choices=["point", "power", "shin", "robust"], default="robust")
+    pl.add_argument("--max-changes", type=int, default=0)
+    pl.add_argument("--alpha", type=float, default=0.05)
+    pl.add_argument("--strengths", default="1,0.5,0", help="how right the model is assumed to be, comma separated")
+    pl.add_argument("--sims", type=int, default=200)
+    pl.add_argument("--json", help="write the full result here")
     a = ap.parse_args(argv)
+    if a.cmd == "plan":
+        from .plan import plan
+        p, _, market = _load_referee(a.csv, need_outcome=False)
+        market.pop("periods", None)
+        r = plan(p, alpha=a.alpha, null=a.null, max_changes=a.max_changes, horizon=a.horizon, sims=a.sims,
+                 strengths=[float(x) for x in a.strengths.split(",")], **market)
+        print(f"plan for {r['horizon']} events ({r['events_given']} given), bar e = {1 / a.alpha:g}, null {r['null']},"
+              f" {r['sims']} simulated records per row. Planning only: it assumes the stated truth.")
+
+        def when(d):
+            if d["median_events"] is None:
+                return f"chance of a yes {100 * d['chance_of_yes']:.0f}%"
+            p80 = d["p80_events"]
+            return (f"chance of a yes {100 * d['chance_of_yes']:.0f}%, half the time by event {d['median_events']},"
+                    f" 80% by {p80 if p80 is not None else 'beyond the horizon'}")
+        for row in r["rows"]:
+            label = {1.0: "model exactly right", 0.0: "no edge (false alarm check)"}.get(
+                row["strength"], f"{100 * row['strength']:.0f}% of its disagreement with the market real")
+            print(f"  {label}:")
+            print(f"    information: {when(row['information'])}")
+            if "profit" in row:
+                print(f"    profit:      {when(row['profit'])}")
+        if a.json:
+            json.dump(r, open(a.json, "w"), indent=1, default=float)
+            print(f"full result written to {a.json}")
+        return 0
     if a.cmd == "report":
         from pathlib import Path
 

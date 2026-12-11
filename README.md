@@ -2,7 +2,7 @@
 
 **A referee for "my model beats the market" claims that cannot be fooled by peeking, by trying many models, by choosing how to strip the bookmaker's margin, or by quietly deleting the losses.**
 
-Version 0.4 adds an anytime-valid, tamper-evident proof-of-edge system on top of the original Ladder holdout oracle (still here, described in the second half). Everything is numpy-only, free, and tested (158 tests, CI on Python 3.10 and 3.12). Every validity claim is proved in [THEORY.md](THEORY.md).
+Version 0.4 adds an anytime-valid, tamper-evident proof-of-edge system on top of the original Ladder holdout oracle (still here, described in the second half). Everything is numpy-only, free, and tested (162 tests, CI on Python 3.10 and 3.12). Every validity claim is proved in [THEORY.md](THEORY.md).
 
 ## In plain English
 
@@ -28,7 +28,7 @@ It does not find edges and it is not betting advice. Its job is to tell you chea
 
 ```bash
 pip install -e ".[dev]"
-pytest -q                                          # 158 tests
+pytest -q                                          # 162 tests
 python examples/tour.py                            # the v0.4 API in one page: referee, leaderboard, edge map, detector
 python examples/proof_of_edge.py                   # lock forecasts and odds, settle, certify, then try 5 ways to cheat
 ladder-holdout verify examples/out/certificate.json --require-anchors
@@ -40,6 +40,7 @@ ladder-holdout leaderboard examples/out/leaderboard.csv --max-models 12         
 ladder-holdout edgemap examples/out/demo_forecasts.csv                             # where is the edge? (16 segments, FDR control)
 ladder-holdout detect examples/out/demo_forecasts.csv                              # when did an edge start? (change detector)
 ladder-holdout report examples/out/demo_forecasts.csv --out report.html           # all of it on one page anyone can read
+ladder-holdout plan examples/out/demo_forecasts.csv                                # before you start: how many matches until a yes?
 ```
 
 `ladder-holdout report` writes a single HTML file with no outside assets: three plain-language answers, the evidence over time (hover for the value after any event), the edge map, the late-edge check and every number in a table. It follows the reader's light or dark setting and records a SHA-256 fingerprint of the input file, so a reader can tell which data it describes.
@@ -63,7 +64,22 @@ The model knows something the market does not, but over six seasons that has not
 information: YES (anytime p 0.0375, max e 26.7, model weight 0.84, null union with up to 3 switches)
 ```
 
-From Python: `from ladder_holdout import referee, PrecommitLedger, verify_certificate, MarketEProcess, Leaderboard, e_bh, edge_map, EdgeOnsetDetector, html_report`.
+**Before you start: how long will it take?** `ladder-holdout plan` takes the model's and the market's prices for representative events (no results needed) and simulates the referee in three worlds: the model is exactly right, only half of its disagreement with the market is real, and there is no edge at all. For the demo:
+
+```
+  model exactly right:
+    information: chance of a yes 95%, half the time by event 929, 80% by 1501
+    profit:      chance of a yes 23%
+  50% of its disagreement with the market real:
+    information: chance of a yes 43%
+    profit:      chance of a yes 2%
+  no edge (false alarm check):
+    information: chance of a yes 2%
+```
+
+Halving how right the model is cuts the evidence's growth per event to about a quarter (it is quadratic in the edge), so the record needed is about four times longer. Models are often overconfident, so the middle row is the safer plan. The planner assumes the stated truth; the referee's guarantees do not.
+
+From Python: `from ladder_holdout import referee, PrecommitLedger, verify_certificate, MarketEProcess, Leaderboard, e_bh, edge_map, EdgeOnsetDetector, html_report, plan`.
 
 **Keeping a real ledger.** The ledger lives in two files: a public chain you can publish at any time and a private secrets file holding forecasts that are not revealed yet.
 
