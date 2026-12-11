@@ -2,7 +2,7 @@
 
 **A referee for "my model beats the market" claims that cannot be fooled by peeking, by trying many models, by choosing how to strip the bookmaker's margin, or by quietly deleting the losses.**
 
-Version 0.4 adds an anytime-valid, tamper-evident proof-of-edge system on top of the original Ladder holdout oracle (still here, described in the second half). Everything is numpy-only, free, and tested (104 tests, CI on Python 3.10 and 3.12).
+Version 0.4 adds an anytime-valid, tamper-evident proof-of-edge system on top of the original Ladder holdout oracle (still here, described in the second half). Everything is numpy-only, free, and tested (105 tests, CI on Python 3.10 and 3.12).
 
 ## In plain English
 
@@ -26,7 +26,7 @@ It does not find edges and it is not betting advice. Its job is to tell you chea
 
 ```bash
 pip install -e ".[dev]"
-pytest -q                                          # 104 tests
+pytest -q                                          # 105 tests
 python examples/proof_of_edge.py                   # lock forecasts, settle, certify, then try 4 ways to cheat
 ladder-holdout verify examples/out/certificate.json --require-anchors
 python examples/make_demo_csv.py                   # a simulated sharp model, in the CSV format below

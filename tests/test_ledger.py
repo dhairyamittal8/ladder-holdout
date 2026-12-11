@@ -207,3 +207,11 @@ def test_ledger_cli_end_to_end(tmp_path, capsys):
     assert main(["verify", out]) == 0
     text = capsys.readouterr().out
     assert "3 settled, 0 pending" in text and "VALID" in text
+
+
+def test_timestamps_accept_z_suffix_and_require_a_timezone():
+    from ladder_holdout.ledger import _ts
+
+    assert _ts("2026-12-11T15:00:00Z") == _ts("2026-12-11T15:00:00+00:00")
+    with pytest.raises(ValueError):
+        _ts("2026-12-11T15:00:00")

@@ -40,6 +40,9 @@ GENESIS = "0" * 64
 
 
 def _ts(s: str) -> datetime:
+    s = str(s)
+    if s.endswith(("Z", "z")):  # Python 3.10's fromisoformat does not accept the "Z" suffix
+        s = s[:-1] + "+00:00"
     d = datetime.fromisoformat(s)
     if d.tzinfo is None:
         raise ValueError(f"timestamp {s!r} needs a timezone, e.g. 2026-12-11T15:00:00+00:00")
