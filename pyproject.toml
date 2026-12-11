@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ladder-holdout"
-version = "0.3.1"
+version = "0.4.0"
 description = "Holdout oracle for autonomous research agents: committed labels, Ladder and paired-difference gates, hash-chained query log."
 readme = "README.md"
 requires-python = ">=3.10"
