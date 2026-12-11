@@ -313,7 +313,58 @@ def report_chart() -> None:
     print("wrote figures/report_chart.png")
 
 
+def every_price() -> None:
+    """Murphy diagram of an overconfident model against a noisy market: one seeded simulation, said in the title."""
+    from ladder_holdout.dominance import murphy
+
+    lg = simulate_league(n_seasons=12, seed=5)
+    r = lg.true_probs
+    q = noisy_forecast(r, 0.35, seed=7)
+    lp = np.log(r) * 1.6
+    p = np.exp(lp - lp.max(axis=1, keepdims=True))
+    p /= p.sum(axis=1, keepdims=True)
+    th = tuple(np.round(np.arange(0.05, 0.951, 0.01), 2))
+    m = murphy(p, lg.y, market_probs=q, thetas=th, names=["home win", "draw", "away win"])
+    curve = 100 * np.asarray(m["curve"])
+    bands = m["bands"]
+    nb = len(bands) - 1
+    good, bad = "#008a17", "#d0451b"
+    fig, axes = plt.subplots(1, 3, figsize=(9.6, 3.0), sharey=True)
+    for i, ax in enumerate(axes):
+        spans = []  # adjacent certified bands with the same answer are shaded and labelled once
+        for j in range(nb):
+            row = m["rows"][i * nb + j]
+            tag = "better" if row["better"] else "worse" if row["worse"] else None
+            if tag and spans and spans[-1][0] == tag and spans[-1][2] == bands[j]:
+                spans[-1][2] = bands[j + 1]
+            elif tag:
+                spans.append([tag, bands[j], bands[j + 1]])
+        for tag, a, b in spans:
+            ax.axvspan(a, b, color=good if tag == "better" else bad, alpha=0.10, lw=0)
+            ax.text(0.5 * (a + b), 0.97, tag, transform=ax.get_xaxis_transform(), ha="center", va="top",
+                    fontsize=7.5, color=INK2)
+        ax.axhline(0, color=INK2, lw=0.8)
+        ax.plot(th, curve[i], color=BLUE, lw=2)
+        ax.set_title(m["names"][i], fontsize=9.5, loc="left")
+        ax.set_xlim(0.05, 0.95)
+        ticks = [0.1, 0.25, 0.5, 0.75, 0.9]
+        ax.set_xticks(ticks)
+        ax.set_xticklabels([f"{t:g}\n({1 / t:.3g})" for t in ticks])
+        ax.set_xlabel("price (decimal odds)")
+    axes[0].set_ylabel("model bettor's extra profit\nper 100 matches")
+    axes[0].set_ylim(curve.min() * 1.1, curve.max() * 1.35)  # headroom so the band labels clear the curve
+    fig.suptitle("Following an overconfident model: better at middling odds, worse at the extremes"
+                 " (one simulated league, 4,560 matches)", fontsize=9.5, x=0.01, ha="left")
+    fig.tight_layout()
+    fig.savefig(FIG / "every_price.png", dpi=160)
+    plt.close(fig)
+
+
 if __name__ == "__main__":
+    if sys.argv[1:] == ["every_price"]:
+        every_price()
+        sys.exit(0)
+    every_price()
     report_chart()
     edge_onset()
     leaderboard()

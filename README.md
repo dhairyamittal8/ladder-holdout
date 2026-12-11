@@ -275,6 +275,10 @@ A model can carry real information and still cost money to follow. The informati
 | t = 1.6 | 100% | 40% | 2.7 | 3.8 | 99.6% |
 | t = 2.0 | 100% | 0.1% | 2.1 | 6.6 | 100% |
 
+![Murphy diagram of an overconfident model](figures/every_price.png)
+
+*One simulated league (t = 1.6, 4,560 matches). The line is how much more the model's bettor made than the market's, per 100 matches, at each price; shaded bands are certified better or worse (false-discovery control at 5%, both directions).*
+
 The information test says yes for every one of these models, because each knows more than the noisy market. The every-price check says who should act on it: an overconfident model still wins at middling odds (2.00 to 5.00) and loses at short odds and on longshots, and at t = 2 following the market is better overall. A YES here means the per-match null is rejected and the average gain points the same way; it is a test, not an interval for the average gain.
 
 ### 4. A real betting record: 5,040 bets from a free Elo model
