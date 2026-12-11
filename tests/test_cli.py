@@ -31,3 +31,14 @@ def test_clearly_better_model_accepted(tmp_path):
     p = tmp_path / "b.csv"
     _write(p, better=True)  # uses outcome leakage on purpose: a model that is better by construction
     assert run_gate(str(p), "1x2", None)["accepted"] is True
+
+
+def test_cli_bad_input_gives_one_line_error_not_a_traceback(tmp_path, capsys):
+    from ladder_holdout.cli import main
+    f = tmp_path / "bad.csv"
+    f.write_text("model_h,model_d,model_a,market_h,market_d,market_a,outcome\n"
+                 + "0.4,0.3,0.3,0.4,0.3,0.3,5\n" * 5)
+    assert main(["referee", str(f)]) == 2
+    err = capsys.readouterr().err
+    assert err.startswith("ladder-holdout: error:") and "from 0 to 2" in err
+    assert main(["referee", str(tmp_path / "missing.csv")]) == 2

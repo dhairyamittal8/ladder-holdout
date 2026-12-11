@@ -1,0 +1,56 @@
+{
+ "data": "examples/naive_elo_bets.csv (real)",
+ "alpha": 0.05,
+ "slices": [
+  {
+   "slice": "all",
+   "bets": 5040,
+   "roi": -0.14168650793650794,
+   "excess_win_rate": -0.018105992063492064,
+   "e_final": 0.001975159237220899,
+   "e_max_while_watching": 1.4502879197298766,
+   "z_test_p_one_sided": 0.9987799182436727,
+   "certified_by_e_bh": false
+  },
+  {
+   "slice": "odds below 2",
+   "bets": 694,
+   "roi": -0.04448126801152738,
+   "excess_win_rate": -0.0027668587896253634,
+   "e_final": 0.0748311413710583,
+   "e_max_while_watching": 18.68916648115879,
+   "z_test_p_one_sided": 0.5593722114318026,
+   "certified_by_e_bh": false
+  },
+  {
+   "slice": "odds 2 to 3",
+   "bets": 1262,
+   "roi": -0.09509508716323298,
+   "excess_win_rate": -0.01857606973058637,
+   "e_final": 0.020564170140325362,
+   "e_max_while_watching": 2.5554269591938836,
+   "z_test_p_one_sided": 0.9153098456788067,
+   "certified_by_e_bh": false
+  },
+  {
+   "slice": "odds 3 to 5",
+   "bets": 1980,
+   "roi": -0.12503030303030302,
+   "excess_win_rate": -0.019255404040404038,
+   "e_final": 0.01158092038771753,
+   "e_max_while_watching": 1.0001020515900236,
+   "z_test_p_one_sided": 0.9803009929263587,
+   "certified_by_e_bh": false
+  },
+  {
+   "slice": "odds 5 and above",
+   "bets": 1104,
+   "roi": -0.28592391304347825,
+   "excess_win_rate": -0.02514972826086956,
+   "e_final": 0.0206165118546954,
+   "e_max_while_watching": 1.0,
+   "z_test_p_one_sided": 0.9962027117498027,
+   "certified_by_e_bh": false
+  }
+ ]
+}

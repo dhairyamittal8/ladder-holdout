@@ -84,3 +84,19 @@ def test_log_chain_verifies_and_detects_tampering():
     assert not verify_log(tampered)
     dropped = log[:7] + log[8:]
     assert not verify_log(dropped)
+
+
+def test_thresholdout_answers_with_training_mean_unless_it_disagrees():
+    import numpy as np
+
+    from ladder_holdout.ladder import ThresholdoutHoldout, verify_log
+
+    rng = np.random.default_rng(0)
+    labels = rng.integers(0, 2, 2000)
+    th = ThresholdoutHoldout(labels, seed=1, budget=50)
+    same = np.full(2000, 0.3)
+    assert th.query(same, same) == pytest.approx(0.3)
+    assert th.budget_left == 50
+    a = th.query(np.full(2000, 0.5), np.full(2000, 0.1))  # training says 0.1, holdout says 0.5: overfit
+    assert abs(a - 0.5) < 0.1 and th.budget_left == 49
+    assert verify_log(th.log)

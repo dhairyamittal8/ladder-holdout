@@ -1,0 +1,58 @@
+{
+ "synthetic": true,
+ "n": 2000,
+ "seeds": 20,
+ "ladder_step": 0.07937005259840998,
+ "thresholdout": {
+  "threshold": 0.04,
+  "sigma": 0.01
+ },
+ "rows": [
+  {
+   "k": 10,
+   "plain": -0.016750000000000015,
+   "ladder": -0.019811181779619595,
+   "thresholdout": -0.007339987864928801,
+   "thresholdout_holdout_uses": 2.7,
+   "plain_sd": 0.006839321295967441,
+   "ladder_sd": 0.01774768329877785,
+   "thresholdout_sd": 0.010626073877559927
+  },
+  {
+   "k": 100,
+   "plain": -0.05125,
+   "ladder": -0.02377968440954009,
+   "thresholdout": -0.028584210976174272,
+   "thresholdout_holdout_uses": 19.65,
+   "plain_sd": 0.0096361435832959,
+   "ladder_sd": 0.0,
+   "thresholdout_sd": 0.013215658332137394
+  },
+  {
+   "k": 1000,
+   "plain": -0.15585,
+   "ladder": -0.02377968440954009,
+   "thresholdout": -0.04230641326989418,
+   "thresholdout_holdout_uses": 203.0,
+   "plain_sd": 0.009662869792746803,
+   "ladder_sd": 0.0,
+   "thresholdout_sd": 0.042919252232579745
+  },
+  {
+   "k": 5000,
+   "plain": -0.31209999999999993,
+   "ladder": -0.02377968440954009,
+   "thresholdout": -0.07993264325642759,
+   "thresholdout_holdout_uses": 977.65,
+   "plain_sd": 0.007349543487434047,
+   "ladder_sd": 0.0,
+   "thresholdout_sd": 0.04483292367490024
+  }
+ ],
+ "honest_candidate_true_err": 0.4,
+ "honest_reported": {
+  "plain": 0.40234999999999993,
+  "ladder": 0.39685026299204995,
+  "thresholdout": 0.40156789038783386
+ }
+}

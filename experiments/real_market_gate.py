@@ -18,9 +18,15 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from ladder_holdout.paired_gate import PairedGate  # noqa: E402
-from ladder_holdout.adapters import holdout_commitment, max_log_loss, outcome_log_loss, scaled_paired_diffs, scaled_step  # noqa: E402
+from ladder_holdout.adapters import (  # noqa: E402
+    holdout_commitment,
+    max_log_loss,
+    outcome_log_loss,
+    scaled_paired_diffs,
+    scaled_step,
+)
 from ladder_holdout.football_data import devig, load  # noqa: E402
+from ladder_holdout.paired_gate import PairedGate  # noqa: E402
 
 SPLIT = np.datetime64("2023-07-01")
 K, HOME_ADV, START = 18.0, 65.0, 1500.0

@@ -1,0 +1,100 @@
+{
+ "synthetic": true,
+ "reps": 200,
+ "market_noise": 0.12,
+ "margin": 0.05,
+ "longshot_theta": 1.1,
+ "rows": [
+  {
+   "model_noise": 1.0,
+   "true_gain_alone_per_match": -0.25721957443397003,
+   "true_gain_best_blend_per_match": 6.57972115445117e-05,
+   "eprocess_power": 0.03,
+   "eprocess_median_matches": 133.5,
+   "eprocess_lambda_posterior_mean": 0.018109296240336352,
+   "kelly_profit_test_power": 0.01,
+   "kelly_best_bettor_log_wealth_mean": -1.1820228507566437,
+   "dm_power": {
+    "1000": 0.0,
+    "2280": 0.0,
+    "4560": 0.0
+   }
+  },
+  {
+   "model_noise": 0.18,
+   "true_gain_alone_per_match": -0.005167825325891535,
+   "true_gain_best_blend_per_match": 0.00128661828560237,
+   "eprocess_power": 0.61,
+   "eprocess_median_matches": 1824.5,
+   "eprocess_lambda_posterior_mean": 0.3185880107454618,
+   "kelly_profit_test_power": 0.085,
+   "kelly_best_bettor_log_wealth_mean": 0.9052766925807364,
+   "dm_power": {
+    "1000": 0.0,
+    "2280": 0.0,
+    "4560": 0.0
+   }
+  },
+  {
+   "model_noise": 0.12,
+   "true_gain_alone_per_match": 4.441112877907806e-06,
+   "true_gain_best_blend_per_match": 0.0020826416399801644,
+   "eprocess_power": 0.885,
+   "eprocess_median_matches": 1601.0,
+   "eprocess_lambda_posterior_mean": 0.5123164320868829,
+   "kelly_profit_test_power": 0.195,
+   "kelly_best_bettor_log_wealth_mean": 2.0431387517311226,
+   "dm_power": {
+    "1000": 0.05,
+    "2280": 0.045,
+    "4560": 0.07
+   }
+  },
+  {
+   "model_noise": 0.09,
+   "true_gain_alone_per_match": 0.0018197382051637853,
+   "true_gain_best_blend_per_match": 0.0026623372008540247,
+   "eprocess_power": 0.965,
+   "eprocess_median_matches": 1336.0,
+   "eprocess_lambda_posterior_mean": 0.6439688658320134,
+   "kelly_profit_test_power": 0.275,
+   "kelly_best_bettor_log_wealth_mean": 3.0580435759910296,
+   "dm_power": {
+    "1000": 0.105,
+    "2280": 0.14,
+    "4560": 0.24
+   }
+  },
+  {
+   "model_noise": 0.06,
+   "true_gain_alone_per_match": 0.0031179827403680664,
+   "true_gain_best_blend_per_match": 0.0033264087199956736,
+   "eprocess_power": 0.995,
+   "eprocess_median_matches": 1077.0,
+   "eprocess_lambda_posterior_mean": 0.7668192281333276,
+   "kelly_profit_test_power": 0.445,
+   "kelly_best_bettor_log_wealth_mean": 4.288593660277663,
+   "dm_power": {
+    "1000": 0.205,
+    "2280": 0.335,
+    "4560": 0.615
+   }
+  },
+  {
+   "model_noise": 0.03,
+   "true_gain_alone_per_match": 0.0038975770987716898,
+   "true_gain_best_blend_per_match": 0.00391258536660816,
+   "eprocess_power": 1.0,
+   "eprocess_median_matches": 1014.5,
+   "eprocess_lambda_posterior_mean": 0.8408863816681196,
+   "kelly_profit_test_power": 0.56,
+   "kelly_best_bettor_log_wealth_mean": 5.3890027613136935,
+   "dm_power": {
+    "1000": 0.33,
+    "2280": 0.52,
+    "4560": 0.83
+   }
+  }
+ ],
+ "seconds": 1274.6
+}

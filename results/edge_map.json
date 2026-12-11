@@ -1,0 +1,62 @@
+{
+ "synthetic": true,
+ "reps": 300,
+ "seasons": 12,
+ "segments": 22,
+ "alpha": 0.05,
+ "worlds": {
+  "no_edge": {
+   "t_test_each": {
+    "fdp": 0.29,
+    "any_false": 0.29,
+    "certified": 0.38666666666666666,
+    "strong_fav_segment": 0.02666666666666667,
+    "all": 0.0,
+    "weak_fav_segment": 0.0
+   },
+   "each_at_20": {
+    "fdp": 0.01,
+    "any_false": 0.01,
+    "certified": 0.01,
+    "strong_fav_segment": 0.0,
+    "all": 0.0,
+    "weak_fav_segment": 0.0033333333333333335
+   },
+   "edge_map": {
+    "fdp": 0.0,
+    "any_false": 0.0,
+    "certified": 0.0,
+    "strong_fav_segment": 0.0,
+    "all": 0.0,
+    "weak_fav_segment": 0.0
+   }
+  },
+  "local_edge": {
+   "t_test_each": {
+    "fdp": 0.0018675213675213675,
+    "any_false": 0.013333333333333334,
+    "certified": 6.836666666666667,
+    "strong_fav_segment": 0.5733333333333334,
+    "all": 0.7833333333333333,
+    "weak_fav_segment": 0.14333333333333334
+   },
+   "each_at_20": {
+    "fdp": 0.0,
+    "any_false": 0.0,
+    "certified": 3.76,
+    "strong_fav_segment": 0.74,
+    "all": 0.9066666666666666,
+    "weak_fav_segment": 0.0
+   },
+   "edge_map": {
+    "fdp": 0.0,
+    "any_false": 0.0,
+    "certified": 1.8966666666666667,
+    "strong_fav_segment": 0.4166666666666667,
+    "all": 0.8933333333333333,
+    "weak_fav_segment": 0.0
+   }
+  }
+ },
+ "seconds": 143.8
+}

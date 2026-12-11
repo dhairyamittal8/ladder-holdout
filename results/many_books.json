@@ -1,0 +1,29 @@
+{
+ "alpha": 0.05,
+ "reps": 1000,
+ "null": "power de-vig family (41 members) for each book",
+ "matches_per_record": 1520,
+ "rates_of_information_yes": {
+  "null": {
+   "copy the sharp book": {
+    "soft only": 1.0,
+    "every book": 0.0
+   },
+   "sharp book plus noise": {
+    "soft only": 0.999,
+    "every book": 0.01
+   },
+   "blend of the two books": {
+    "soft only": 1.0,
+    "every book": 0.002
+   }
+  },
+  "power": {
+   "the truth": {
+    "soft only": 1.0,
+    "every book": 0.962
+   }
+  }
+ },
+ "seconds": 28.4
+}

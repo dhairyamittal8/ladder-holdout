@@ -1,0 +1,28 @@
+{
+ "synthetic": true,
+ "reps": 1000,
+ "alpha": 0.05,
+ "matches_per_rep": 4560,
+ "look_every": 20,
+ "first_look": 100,
+ "model_noise_s1": 0.02,
+ "true_longshot_theta": 1.1,
+ "false_positive_rate": {
+  "s1_dm_fixed": 0.016,
+  "s1_dm_peek": 0.248,
+  "s1_eprocess": 0.0,
+  "s2_dm_fixed": 0.424,
+  "s2_e_point": 0.66,
+  "s2_e_robust": 0.0
+ },
+ "se": {
+  "s1_dm_fixed": 0.003967870965643918,
+  "s1_dm_peek": 0.01365635383255721,
+  "s1_eprocess": 0.0,
+  "s2_dm_fixed": 0.01562766777225572,
+  "s2_e_point": 0.014979986648859203,
+  "s2_e_robust": 0.0
+ },
+ "theta_hat_mean": 1.10088,
+ "seconds": 110.6
+}

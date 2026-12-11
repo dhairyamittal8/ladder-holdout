@@ -1,0 +1,80 @@
+{
+ "alpha": 0.05,
+ "reps": 2000,
+ "matches_per_record": 1520,
+ "matches_per_matchday": 10,
+ "binomial_se_at_alpha": 0.004873397172404482,
+ "false_alarms": {
+  "rho 0": {
+   "per_event/copy": 0.0,
+   "batch/copy": 0.0,
+   "per_event/noise": 0.023,
+   "batch/noise": 0.0145,
+   "per_event/longshot": 0.024,
+   "batch/longshot": 0.0255,
+   "per_event/confident": 0.031,
+   "batch/confident": 0.0085,
+   "per_event/homer": 0.0245,
+   "batch/homer": 0.011
+  },
+  "rho 0.1": {
+   "per_event/copy": 0.0,
+   "batch/copy": 0.0,
+   "per_event/noise": 0.023,
+   "batch/noise": 0.022,
+   "per_event/longshot": 0.037,
+   "batch/longshot": 0.0255,
+   "per_event/confident": 0.0375,
+   "batch/confident": 0.011,
+   "per_event/homer": 0.086,
+   "batch/homer": 0.015
+  },
+  "rho 0.3": {
+   "per_event/copy": 0.0,
+   "batch/copy": 0.0,
+   "per_event/noise": 0.022,
+   "batch/noise": 0.021,
+   "per_event/longshot": 0.0615,
+   "batch/longshot": 0.029,
+   "per_event/confident": 0.0615,
+   "batch/confident": 0.0135,
+   "per_event/homer": 0.242,
+   "batch/homer": 0.019
+  },
+  "rho 0.6": {
+   "per_event/copy": 0.0,
+   "batch/copy": 0.0,
+   "per_event/noise": 0.0255,
+   "batch/noise": 0.0215,
+   "per_event/longshot": 0.1095,
+   "batch/longshot": 0.0325,
+   "per_event/confident": 0.097,
+   "batch/confident": 0.0135,
+   "per_event/homer": 0.391,
+   "batch/homer": 0.0275
+  }
+ },
+ "power": {
+  "rho 0": {
+   "per_event": {
+    "detected": 0.979,
+    "median_events": 762
+   },
+   "batch": {
+    "detected": 0.968,
+    "median_events": 760
+   }
+  },
+  "rho 0.3": {
+   "per_event": {
+    "detected": 0.971,
+    "median_events": 757
+   },
+   "batch": {
+    "detected": 0.962,
+    "median_events": 760
+   }
+  }
+ },
+ "seconds": 188.0
+}

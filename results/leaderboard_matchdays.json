@@ -1,0 +1,40 @@
+{
+ "reps": 400,
+ "matches": 1520,
+ "matchday_size": 10,
+ "alpha": 0.05,
+ "null": "point (fair price given)",
+ "table": {
+  "0.0": {
+   "model/per event/false": 0.0,
+   "model/per event/power": 0.7175,
+   "model/matchday/false": 0.0,
+   "model/matchday/power": 0.6625,
+   "board/per event/false": 0.0,
+   "board/per event/power": 0.83,
+   "board/matchday/false": 0.0,
+   "board/matchday/power": 0.755
+  },
+  "0.3": {
+   "model/per event/false": 0.0575,
+   "model/per event/power": 0.7375,
+   "model/matchday/false": 0.0025,
+   "model/matchday/power": 0.6375,
+   "board/per event/false": 0.0825,
+   "board/per event/power": 0.83,
+   "board/matchday/false": 0.0025,
+   "board/matchday/power": 0.7575
+  },
+  "0.6": {
+   "model/per event/false": 0.14,
+   "model/per event/power": 0.7,
+   "model/matchday/false": 0.0025,
+   "model/matchday/power": 0.6225,
+   "board/per event/false": 0.2,
+   "board/per event/power": 0.79,
+   "board/matchday/false": 0.005,
+   "board/matchday/power": 0.7175
+  }
+ },
+ "seconds": 532.7
+}

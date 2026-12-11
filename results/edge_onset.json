@@ -1,0 +1,39 @@
+{
+ "synthetic": true,
+ "reps": 500,
+ "seasons": 12,
+ "window": 760,
+ "pre_change_model_noise": 0.2,
+ "worlds": {
+  "no_change": {
+   "day_one": {
+    "false_alarm": 0.036
+   },
+   "rolling": {
+    "false_alarm": 0.152
+   },
+   "detector": {
+    "false_alarm": 0.022
+   }
+  },
+  "late_edge": {
+   "day_one": {
+    "false_alarm_before_change": 0.024,
+    "detected_after_change": 0.21,
+    "median_delay": 1824.0
+   },
+   "rolling": {
+    "false_alarm_before_change": 0.056,
+    "detected_after_change": 0.886,
+    "median_delay": 734.0
+   },
+   "detector": {
+    "false_alarm_before_change": 0.006,
+    "detected_after_change": 0.912,
+    "median_delay": 1236.0,
+    "median_onset_error": 112.0
+   }
+  }
+ },
+ "seconds": 169.3
+}
