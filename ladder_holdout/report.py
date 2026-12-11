@@ -20,6 +20,7 @@ import math
 import numpy as np
 
 from .detect import EdgeOnsetDetector
+from .dominance import _merged
 from .edgemap import edge_map
 from .eprocess import NullFamily
 from .referee import _p, referee
@@ -54,6 +55,8 @@ border-radius:6px;padding:6px 8px;font-size:12px;display:none;white-space:nowrap
 .lh .legend i{display:inline-block;width:14px;height:2px;margin-right:6px;vertical-align:4px}
 .lh .foot{color:var(--text-secondary);font-size:12px;margin-top:32px}
 .lh code{font-size:12px}
+.lh .tag{color:var(--text-secondary);font-size:12px;white-space:nowrap}
+.lh .tag .mark{display:inline-block;width:8px;height:8px;border-radius:50%;margin:0 4px 0 6px;vertical-align:0}
 """
 
 _JS = """
@@ -223,6 +226,45 @@ def html_report(model, outcomes, odds=None, market_probs=None, *, title: str = "
                                        f" the fair price of its top pick moved {100 * cl['mean_clv_top_pick']:+.2f}% on"
                                        " average. This needs no results.")))
 
+    ep = r.get("every_price")
+    ep_html = ""
+    if ep is not None:
+        allr = ep["rows"][-1]
+        good, bad = _merged(ep["rows"][:-1], "better"), _merged(ep["rows"][:-1], "worse")
+        ep_detail = (f"Two bettors back an outcome whenever its probability is above the price: one using the model,"
+                     f" one using the market. Pooled over every price and outcome, the model's bettor made"
+                     f" {100 * allr['gain']:+.2f} per 100 matches more (a winning bet pays 1)."
+                     + (f" Shown better on {', '.join(good)}." if good else "")
+                     + (f" Shown worse on {', '.join(bad)}." if bad else (" Shown worse nowhere." if good else "")))
+        cards.append(_card("Should a bettor follow it, at every price?", allr["better"],
+                           "Yes, pooled over prices" if not bad else "Yes overall, not at every price",
+                           "No, the market is better" if allr["worse"] else "Not shown", html.escape(ep_detail),
+                           yes_cls="yes" if not bad else "warn"))
+        names = ep["names"]
+        bands = ep["bands"]
+        head = "".join(f'<th style="text-align:right">odds {1 / hi:.2f} to {1 / lo:.2f}</th>'
+                       for lo, hi in zip(bands[:-1], bands[1:]))
+        body_rows = []
+        nb = len(bands) - 1
+        for i, name in enumerate(names):
+            cells = []
+            for j in range(nb):
+                x = ep["rows"][i * nb + j]
+                if not x["disagree"]:
+                    cells.append('<td class=n style="color:var(--text-secondary)">-</td>')
+                    continue
+                tag = (' <span class="tag"><span class="mark yes"></span>better</span>' if x["better"] else
+                       ' <span class="tag"><span class="mark warn"></span>worse</span>' if x["worse"] else "")
+                cells.append(f"<td class=n>{100 * x['gain']:+.2f}{tag}</td>")
+            body_rows.append(f"<tr><td>{html.escape(str(name))}</td>{''.join(cells)}</tr>")
+        ep_html = f"""<h2>At which odds does following it pay?</h2>
+<p class="sub">At each price, one bettor backs an outcome when the model gives it more than the price, another when the
+market does. Each cell is how much more the model's bettor made per 100 matches (a winning bet pays 1; a dash means
+the two never disagreed there). Better and worse are certified with false-discovery control at {alpha:g} in both
+directions, against every margin removal; a cell is certified when following the model was better (or worse) on
+at least some of its matches beyond what luck explains, and its average points the same way.</p>
+<table><thead><tr><th>outcome</th>{head}</tr></thead><tbody>{''.join(body_rows)}</tbody></table>"""
+
     series = [("information", "--series-1", np.asarray(r["paths"]["information"]))]
     if r["paths"]["profit"] is not None:
         series.append(("profit", "--series-2", np.asarray(r["paths"]["profit"])))
@@ -289,6 +331,7 @@ stopped: the chance of a false "yes" is at most {alpha:g}.</p>
 at {alpha:g} (half the budget on the whole record).</p>
 <table><thead><tr><th>slice</th><th style="text-align:right">events</th><th style="text-align:right">log-loss gain</th>
 <th style="text-align:right">e-value</th><th></th></tr></thead><tbody>{''.join(rows)}</tbody></table>
+{ep_html}
 <h2>Did an edge start late?</h2><p>{det_txt}</p>
 <h2>What it said, and what happened</h2>
 <p class="sub">Every forecast the model made, grouped by the probability it gave. A calibrated model's two percentages

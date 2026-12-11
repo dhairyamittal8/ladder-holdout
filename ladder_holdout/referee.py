@@ -24,6 +24,7 @@ import math
 import numpy as np
 
 from .calibration import corp_decomposition, one_vs_rest
+from .dominance import murphy
 from .eprocess import (
     CALIBRATION_SHIFTS,
     BatchMarketEProcess,
@@ -48,7 +49,7 @@ def _log_loss(p: np.ndarray, y: np.ndarray, clip: float) -> np.ndarray:
 
 def referee(model, outcomes, odds=None, market_probs=None, alpha: float = 0.05, clip_p: float = 0.01,
             null: str = "power", max_changes: int = 0, periods=None, paths: bool = False, labels=None,
-            batches=None, closing=None) -> dict:
+            batches=None, closing=None, every_price: bool = True) -> dict:
     """Run the four-question referee on (n, K) model probabilities, outcomes in 0..K-1 and the market.
 
     Rows must be in time order and the model's row t must have been fixed before outcome t was known.
@@ -68,6 +69,8 @@ def referee(model, outcomes, odds=None, market_probs=None, alpha: float = 0.05, 
     `closing` (n, K) adds a fifth answer, "does the market move towards the model?": closing odds when `odds` are
     given (the odds are then the prices at forecast time), closing fair prices with `market_probs`. It needs no results
     (ClosingLineEProcess).
+    `every_price=True` adds out["every_price"] (dominance.murphy): at which prices does taking yes/no decisions from the
+    model beat taking them from the market, and where does it cost, against every member of the null family.
     `batches` (one label per row, for example the matchday or the kick-off date; a batch's rows consecutive) settles
     the events of a batch together, so every test stays valid however the results of one batch depend on each other
     (a common shock, weather, a refereeing directive). The information, profit and calibration tests then use one
@@ -161,6 +164,12 @@ def referee(model, outcomes, odds=None, market_probs=None, alpha: float = 0.05, 
                      "books": {b: float(e.max_log_e) for b, e in eps.items()}, "hardest_book": hard})
         info.pop("lambda_posterior_mean", None)
         out["information"] = info
+
+    if every_price:
+        mk = {"odds": book_odds if book_odds is not None else o} if o is not None else {"market_probs": q}
+        out["every_price"] = murphy(p, y, null=fam if o is not None else None, alpha=alpha, batches=batches,
+                                    names=labels, **mk)
+        out["every_price"].pop("curve_best", None)
 
     if closing is not None:
         if book_odds is not None:
@@ -332,6 +341,9 @@ def _verdict(r: dict) -> str:
                      f" asymptotic {fam['lower_asymptotic']:+.4f}")
     if calline:
         lines.append(calline)
+    ep = r.get("every_price")
+    if ep is not None:
+        lines.append(ep["verdict"])
     cl = r.get("closing_line")
     if cl is not None:
         lines.append(("closing line: YES, the market moved towards the model" if cl["rejected_at_alpha"]

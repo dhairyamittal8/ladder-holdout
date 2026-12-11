@@ -69,4 +69,11 @@ print("6. Closing line: does the price move the sharp model's way before kick-of
 close_fair = noisy_forecast(truth, 0.06, seed=26)  # the close knows more than the open
 cl = referee(sharp, y, market_probs=fair, closing=close_fair)["closing_line"]
 print(f"   anytime p {cl['anytime_p']:.2g}; {100 * cl['share_moving_towards_model']:.0f}% of prices moved its way")
+
+print("7. Every price: an overconfident model carries information, but should a bettor follow it?")
+sharpened = np.exp(2.0 * np.log(truth))
+sharpened /= sharpened.sum(axis=1, keepdims=True)
+r7 = referee(sharpened, y, market_probs=noisy_forecast(truth, 0.35, seed=27), labels=["home", "draw", "away"])
+print("   " + r7["verdict"].splitlines()[0])
+print("   " + r7["every_price"]["verdict"])
 assert np.isfinite(info["e_value"])

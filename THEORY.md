@@ -146,6 +146,46 @@ known, and c_max is the largest stake that can never go negative: the test bets 
 can fail without any skill if the market drifts predictably (favourites shortening through the week), so the
 summary reports the size of the move as well as the evidence.
 
+## 5f. At which prices does following the model pay? (`dominance.murphy`)
+
+For outcome k and a price θ in (0, 1), the elementary score difference is
+d_i(k, θ) = (1{p_ik > θ} − 1{q_ik > θ}) · (z_ik − θ), with z_ik = 1{y_i = k}: the profit of backing k at price θ (stake
+θ, a win pays 1) whenever the model's probability is above θ, minus the same for the market. Every proper scoring rule
+for the event "k happens" is a mixture over θ of these (Schervish 1989; Ehm, Gneiting, Jordan and Krüger 2016), so a
+model whose differences are positive at every θ is better under every proper score. For a band [a, b) of prices, the
+test statistic is the average over θ uniform on [a, b), D_i = (1/(b − a)) ∫ d_i(k, θ) dθ, computed exactly: d is
+non-zero only for θ between q_ik and p_ik, where it equals sign(p_ik − q_ik) (z_ik − θ). The "all" statistic averages
+over every outcome and over θ in the whole range.
+
+Null for one cell (outcome, band): E[D_i | F_{i−1}] ≤ 0 for every i: given the past, following the model is never
+better in expectation. If some market member q is the true probability, every cell's null holds for that member:
+E[d_i | F] = (1{p > θ} − 1{q > θ})(q − θ) ≤ 0, because the first factor is ≤ 0 when q > θ and ≥ 0 when q ≤ θ.
+
+**Claim.** Let w_i = min(D_i over the possible outcomes y_i) (fixed before the outcome, and negative whenever the two
+forecasts straddle any price in the band). For u in (0, 1), the product of 1 + u D_i / (−w_i) over events with w_i < 0
+is a test supermartingale under the null, and so is the average over a fixed grid of u.
+
+**Proof.** The factor is at least 1 − u > 0 because D_i ≥ w_i, and its conditional mean is 1 + u E[D_i | F] / (−w_i) ≤ 1
+since w_i is known at time i − 1. ∎
+
+With batches the factor is 1 + u D̄_B / (−W̄_B) with batch means, valid under any dependence inside a batch for the
+same reason as section 5c. With odds, each cell's e-value is the minimum over the null family's members (and over
+bookmakers): to claim "better than the market" the model must beat each member, an intersection-union test. Both
+directions are tested; under "better" the null of "worse" can hold too (better on some matches, worse on others), so
+each cell's e-value is multiplied by 1{its average gain points that way against every member}, which can only lower
+it, and the 2H e-values (H = outcomes × bands + 1) go to weighted e-BH, half the weight on the two "all" rows. The
+e-values are read at the end of the record, a fixed time.
+
+What a certification means: the per-match null is rejected, so on at least some matches the model's bettor was
+better in expectation, and on average it was. It is not a confidence interval for the average gain; the accuracy
+section gives that for the log score. The bet sizes 1/(−w_i) put more weight on matches where the two forecasts are
+close to each other, where one match tells the two apart most cheaply. On a no-margin league where the model is the
+truth and the market is noisy, after 2,280 matches the "all" row's median e-value was 344 with these bet sizes and 61
+with one bet size for every match (both mixed over the same kind of grid). Henzi and Ziegel (2022) build e-values for comparing binary probability
+forecasts under one proper score; Choe and Ramdas (2024) give anytime confidence sequences for average score
+differences. The band pooling, the predictable worst-case scaling, the de-vig family and the two-direction e-BH are
+this package's.
+
 ## 6. Many models at once: false discovery rate
 
 A board receives models j = 1, 2, ... over time, each with its own null H_j and evidence. R is the number of certified models and V the number of certified true nulls; FDR = E[V / max(R, 1)].
@@ -218,8 +258,12 @@ With `horizon=n` the threshold is c = n / α, so the probability of any false al
 
 ## References
 
+- Choe and Ramdas (2024). Comparing sequential forecasters. Operations Research.
 - Dawid, de Rooij, Shafer, Shen, Vereshchagin and Vovk (2011). Insuring against loss of evidence in game-theoretic probability. Statistics and Probability Letters.
+- Ehm, Gneiting, Jordan and Krüger (2016). Of quantiles and expectiles: consistent scoring functions, Choquet representations and forecast rankings. JRSS B.
+- Henzi and Ziegel (2022). Valid sequential inference on probability forecast performance. Biometrika.
 - Ramdas, Yang, Wainwright and Jordan (2017). Online control of the false discovery rate with decaying memory. NeurIPS.
+- Schervish (1989). A general method for comparing probability assessors. Annals of Statistics.
 - Shin, Ramdas and Rinaldo (2023). E-detectors: a nonparametric framework for sequential change detection. New England Journal of Statistics in Data Science.
 - Ville (1939). Étude critique de la notion de collectif.
 - Wang and Ramdas (2022). False discovery rate control with e-values. JRSS B.

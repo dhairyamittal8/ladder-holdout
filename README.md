@@ -2,7 +2,7 @@
 
 **A referee for "my model beats the market" claims that cannot be fooled by peeking, by trying many models, by choosing how to strip the bookmaker's margin, or by quietly deleting the losses.**
 
-Version 0.4 adds an anytime-valid, tamper-evident proof-of-edge system on top of the original Ladder holdout oracle (still here, described in the second half). Everything is numpy-only, free, and tested (195 tests, CI on Python 3.10 and 3.12). Every validity claim is proved in [THEORY.md](THEORY.md).
+Version 0.4 adds an anytime-valid, tamper-evident proof-of-edge system on top of the original Ladder holdout oracle (still here, described in the second half). Everything is numpy-only, free, and tested (206 tests, CI on Python 3.10 and 3.12). Every validity claim is proved in [THEORY.md](THEORY.md).
 
 ## In plain English
 
@@ -20,7 +20,7 @@ This project closes all four doors at once:
 - **Forecasts that are locked before kick-off.** Each forecast is published as a SHA-256 fingerprint before the event. Afterwards anyone can check the fingerprint, the order, the timing and that no event was dropped, and recompute the evidence themselves from one JSON file.
 - **Many models and many slices, honestly counted.** A live leaderboard certifies models as they are submitted, and an edge map says which kinds of match carry the edge. In both, the expected share of false certifications stays under 5% however many are tried and however their results depend on each other.
 - **An alarm for an edge that starts late.** A change detector notices a model that only starts beating the market partway through, with at most a 5% chance of a false alarm over the whole run, and estimates when the edge began.
-- **Four separate questions, four separate answers.** Does the model know something the market doesn't (information)? Could you make money at the real odds, margin included (profit)? Is it more accurate on average (accuracy)? Is it honest about its own confidence (calibration)? These disagree all the time, and the disagreement is where people lose money. Given closing odds there is a fifth that needs no results at all: does the price move the model's way before kick-off?
+- **Four separate questions, four separate answers.** Does the model know something the market doesn't (information)? Could you make money at the real odds, margin included (profit)? Is it more accurate on average (accuracy)? Is it honest about its own confidence (calibration)? These disagree all the time, and the disagreement is where people lose money. Given closing odds there is a fifth that needs no results at all: does the price move the model's way before kick-off? And a sixth for anyone acting on it: at which odds does following the model pay, and where does it cost?
 
 It does not find edges and it is not betting advice. Its job is to tell you cheaply, before you risk money, whether an edge is real.
 
@@ -28,8 +28,8 @@ It does not find edges and it is not betting advice. Its job is to tell you chea
 
 ```bash
 pip install -e ".[dev]"
-pytest -q                                          # 195 tests
-python examples/tour.py                            # the v0.4 API in one page: referee, leaderboard, edge map, detector, books, closing line
+pytest -q                                          # 206 tests
+python examples/tour.py                            # the v0.4 API in one page: referee, leaderboard, edge map, detector, books, closing line, every price
 python examples/proof_of_edge.py                   # lock forecasts and odds, settle, certify, then try 5 ways to cheat
 ladder-holdout verify examples/out/certificate.json --require-anchors
 python examples/make_demo_csv.py                   # a simulated sharp model, in the CSV format below
@@ -57,9 +57,10 @@ profit: not shown (anytime p 0.123 at the real odds, margin included)
 accuracy: undecided (log-loss gain +0.00466; 95% anytime CS exact [-0.0115, +0.0207], asymptotic [-0.0013, +0.0107])
   against every one of 41 de-vig members: lower bound exact -0.0161, asymptotic -0.0036
 calibration: no evidence of miscalibration (anytime p 0.346; the record supports tempering by 1.05)
+every price: undecided (pooled over every price and outcome)
 ```
 
-The model knows something the market does not, but over six seasons that has not yet been worth the 5% margin, and the accuracy gain is not yet resolved. With the stricter null (power and Shin de-vig together, and a bookmaker that may change its longshot shading at up to 3 season starts), the information evidence falls from e = 316 to:
+The model knows something the market does not, but over six seasons that has not yet been worth the 5% margin, and the accuracy gain is not yet resolved; nor is it shown at which odds a bettor should follow it (section 3h). With the stricter null (power and Shin de-vig together, and a bookmaker that may change its longshot shading at up to 3 season starts), the information evidence falls from e = 316 to:
 
 ```
 information: YES (anytime p 0.0375, max e 26.7, model weight 0.84, null union with up to 3 switches)
@@ -258,6 +259,24 @@ Professional bettors judge a model by closing line value: does the price move it
 
 The closing line reaches a yes about four times sooner than the same model tested on results. The two questions differ, though: a model can predict where the price goes and still not beat the close (here half the records never showed that), and a market that drifts predictably can make the closing line test reject without any skill, so the referee reports the average move beside the evidence.
 
+### 3h. Who should follow the model? Every price, both directions
+
+A model can carry real information and still cost money to follow. The information and accuracy tests score the whole forecast with the log score; a bettor makes yes/no decisions at a price. `dominance.murphy` (and `every_price` in the referee, a card and a table in the report) compares two bettors at every price θ (decimal odds 1/θ): one backs an outcome whenever the model gives it more than θ, the other whenever the market does. Every proper scoring rule is a mixture of these comparisons (a Murphy diagram), so a model that wins at every price wins under every proper score. Prices are pooled into six odds bands per outcome, the difference over each band is computed exactly, each match's bet is sized from the worst case it could produce (known before kick-off), and the bands are certified in both directions with false-discovery control, against every margin removal (THEORY.md 5f).
+
+`python experiments/every_price.py 1000 4`:
+
+- **No edge** (the market's price is the truth; the model is the truth seen through noise of four sizes, 2,280 matches): no band was ever certified better, in 4,000 records. With bookmaker odds whose power de-vig is the truth and a 5% margin, against all 66 de-vig members: none in 1,000.
+- **Overconfidence** (the truth against a noisy market, 4,560 matches; the model sharpens the truth by a factor t):
+
+| Model | information test says yes | following it better, pooled | bands certified better | bands certified worse | a favourite or longshot band certified worse |
+|---|---:|---:|---:|---:|---:|
+| the truth (t = 1) | 100% | 100% | 4.5 | 0.0 | 0% |
+| t = 1.3 | 100% | 99.6% | 4.6 | 0.15 | 15% |
+| t = 1.6 | 100% | 40% | 2.7 | 3.8 | 99.6% |
+| t = 2.0 | 100% | 0.1% | 2.1 | 6.6 | 100% |
+
+The information test says yes for every one of these models, because each knows more than the noisy market. The every-price check says who should act on it: an overconfident model still wins at middling odds (2.00 to 5.00) and loses at short odds and on longshots, and at t = 2 following the market is better overall. A YES here means the per-match null is rejected and the average gain points the same way; it is a test, not an interval for the average gain.
+
 ### 4. A real betting record: 5,040 bets from a free Elo model
 
 ![Real bet log](figures/real_bet_log.png)
@@ -359,7 +378,7 @@ So publish the anchor heads somewhere you do not control (a tweet, a git tag, an
 
 ## What is new here, and what is not
 
-The pieces are established statistics, cited above. Closely related work: Choe and Ramdas, "Comparing sequential forecasters" (arXiv 2110.00115), anytime-valid comparison of two forecasters by e-processes and confidence sequences; Henzi and Ziegel, "Valid sequential inference on probability forecast performance" (Biometrika, 2022); Arnold, Henzi and Ziegel on sequentially valid calibration tests; Shafer and Vovk's game-theoretic probability, where testing by betting starts. What this repository contributes is the combination for betting markets specifically: a composite null over margin-removal methods so the bookmaker's bias cannot be claimed as skill, and over several bookmakers so a copy of the sharpest price cannot be claimed either, betting factors settled a matchday at a time so results that move together cannot fake an edge, extended to a bookmaker whose bias drifts (a switching null whose universal-inference denominator is computed online by a Viterbi recursion, optionally only at season starts), an accuracy comparison against every margin removal at once by an intersection-union bound, a change detector that notices an edge appearing late with a bound on false alarms over the whole run, a segment map that says where an edge lives with false discovery rate control over overlapping pre-match slices, an always-open leaderboard that certifies many models with false discovery rate control under any dependence (asynchronous e-LOND over the per-model e-processes, with an adjuster matched to its bars when each model's own null is meant), a separate margin-inclusive profit test, closing line value turned into an anytime-valid test that needs no results, a commit-reveal ledger whose certificate anyone can recompute offline including checks for dropped events and reordering, measured failure rates of the usual tests on a known-truth simulator, and an honest application to a real betting record. If you know of prior work that already does this combination, please open an issue and it will be cited.
+The pieces are established statistics, cited above. Closely related work: Choe and Ramdas, "Comparing sequential forecasters" (arXiv 2110.00115), anytime-valid comparison of two forecasters by e-processes and confidence sequences; Henzi and Ziegel, "Valid sequential inference on probability forecast performance" (Biometrika, 2022); Arnold, Henzi and Ziegel on sequentially valid calibration tests; Shafer and Vovk's game-theoretic probability, where testing by betting starts. What this repository contributes is the combination for betting markets specifically: a composite null over margin-removal methods so the bookmaker's bias cannot be claimed as skill, and over several bookmakers so a copy of the sharpest price cannot be claimed either, betting factors settled a matchday at a time so results that move together cannot fake an edge, extended to a bookmaker whose bias drifts (a switching null whose universal-inference denominator is computed online by a Viterbi recursion, optionally only at season starts), an accuracy comparison against every margin removal at once by an intersection-union bound, a change detector that notices an edge appearing late with a bound on false alarms over the whole run, a segment map that says where an edge lives with false discovery rate control over overlapping pre-match slices, an always-open leaderboard that certifies many models with false discovery rate control under any dependence (asynchronous e-LOND over the per-model e-processes, with an adjuster matched to its bars when each model's own null is meant), a separate margin-inclusive profit test, closing line value turned into an anytime-valid test that needs no results, a Murphy-diagram check of which odds a bettor should follow the model at, certified in both directions against every margin removal, a commit-reveal ledger whose certificate anyone can recompute offline including checks for dropped events and reordering, measured failure rates of the usual tests on a known-truth simulator, and an honest application to a real betting record. If you know of prior work that already does this combination, please open an issue and it will be cited.
 
 ## Limits
 
