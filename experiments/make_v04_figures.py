@@ -1,0 +1,199 @@
+"""Draw the v0.4 README figures. Reads results/*.json and examples/naive_elo_bets.csv; the evidence-path figure
+reruns one small simulation (seeded) and says so in its title. Invents nothing.
+
+    python experiments/make_v04_figures.py
+"""
+
+from __future__ import annotations
+
+import csv
+import json
+import math
+import sys
+from pathlib import Path
+
+import matplotlib
+import numpy as np
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt  # noqa: E402
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from ladder_holdout.eprocess import BettingCS, KellyWealthEProcess, MarketEProcess, NullFamily, bet_log_eprocess  # noqa: E402
+from ladder_holdout.simulate import market_odds, noisy_forecast, simulate_league  # noqa: E402
+
+RES, FIG = ROOT / "results", ROOT / "figures"
+FIG.mkdir(exist_ok=True)
+
+# validated categorical slots 1-3 (light surface); two sit below 3:1 contrast, so every series is labelled directly
+BLUE, ORANGE, AQUA = "#257de0", "#f47230", "#00b894"
+INK, INK2, GRID = "#191919", "#666666", "#e6e6e6"
+
+plt.rcParams.update({
+    "font.size": 9, "axes.edgecolor": INK2, "axes.labelcolor": INK, "xtick.color": INK2, "ytick.color": INK2,
+    "text.color": INK, "axes.spines.top": False, "axes.spines.right": False, "axes.grid": True, "grid.color": GRID,
+    "grid.linewidth": 0.6, "axes.axisbelow": True, "legend.frameon": False, "lines.linewidth": 1.6,
+    "figure.facecolor": "white", "axes.facecolor": "white", "savefig.facecolor": "white",
+})
+LOG20 = math.log(20)
+
+
+def peeking() -> None:
+    d = json.loads((RES / "peeking.json").read_text())
+    fp, se = d["false_positive_rate"], d["se"]
+    rows = [
+        ("Peeking, model has no edge", None),
+        ("Diebold-Mariano, looked at once", "s1_dm_fixed"),
+        ("Diebold-Mariano, checked every 20 matches", "s1_dm_peek"),
+        ("Market e-process, checked every match", "s1_eprocess"),
+        ("Margin choice, model = bookmaker's own belief", None),
+        ("Diebold-Mariano vs proportional de-vig", "s2_dm_fixed"),
+        ("e-process, proportional de-vig only", "s2_e_point"),
+        ("e-process, margin-robust null", "s2_e_robust"),
+    ]
+    fig, ax = plt.subplots(figsize=(7.6, 3.9))
+    y, labels, ticks, bold = 0, [], [], []
+    for name, key in rows:
+        ticks.append(y)
+        labels.append(name)
+        bold.append(key is None)
+        if key is not None:
+            v = fp[key]
+            ax.barh(y, v, height=0.62, color=BLUE)
+            ax.errorbar(v, y, xerr=1.96 * se[key], fmt="none", ecolor=INK2, elinewidth=0.8, capsize=2)
+            ax.text(v + 1.96 * se[key] + 0.012, y, f"{100 * v:.1f}%", va="center", fontsize=8.5, color=INK)
+        y -= 1
+    ax.axvline(d["alpha"], color=ORANGE, lw=1.2, ls="--")
+    ax.text(d["alpha"] + 0.008, 0.35, "promised rate, 5%", color=INK2, fontsize=8, va="bottom")
+    ax.set_yticks(ticks, labels)
+    for lab, b in zip(ax.get_yticklabels(), bold):
+        if b:
+            lab.set_fontweight("bold")
+            lab.set_color(INK)
+    ax.tick_params(axis="y", length=0)
+    ax.set_xlim(0, 0.8)
+    ax.set_ylim(y + 0.5, 0.8)
+    ax.xaxis.set_major_formatter(matplotlib.ticker.PercentFormatter(1.0, decimals=0))
+    ax.set_xlabel(f"false alarms: share of {d['reps']:,} simulated leagues that claimed a non-existent edge")
+    ax.grid(axis="y", visible=False)
+    fig.suptitle("Two ways to find an edge that is not there (simulated, 4,560 matches per league)", x=0.01, ha="left", fontsize=10)
+    fig.tight_layout()
+    fig.savefig(FIG / "peeking.png", dpi=170)
+    plt.close(fig)
+
+
+def evidence_paths() -> None:
+    lg = simulate_league(20, 12, seed=7)
+    odds, _ = market_odds(lg.true_probs, noise_sd=0.12, margin=0.05, longshot_theta=1.1, seed=8)
+    series = [("sharp model (noise 0.06): information", noisy_forecast(lg.true_probs, 0.06, seed=9), BLUE, "info"),
+              ("same model: profit at the real odds", noisy_forecast(lg.true_probs, 0.06, seed=9), ORANGE, "kelly"),
+              ("pure-noise model: information", noisy_forecast(lg.true_probs, 1.0, seed=10), AQUA, "info")]
+    fig, ax = plt.subplots(figsize=(7.2, 3.6))
+    n = len(lg.y)
+    x = np.arange(1, n + 1)
+    for name, p, col, kind in series:
+        if kind == "info":
+            path = np.asarray(MarketEProcess(null=NullFamily.power()).run(p, lg.y, odds=odds)) / math.log(10)
+        else:
+            path = np.asarray(KellyWealthEProcess().run(p, lg.y, odds)) / math.log(10)
+        ax.plot(x, path, color=col, lw=1.4)
+        ax.text(n * 1.01, path[-1], name, color=INK, fontsize=8, va="center")
+    ax.axhline(LOG20 / math.log(10), color=INK2, lw=1, ls="--")
+    ax.text(n * 1.01, LOG20 / math.log(10) - 0.75, "dashed: e = 20, the 5% bar,\nvalid whenever you stop", color=INK2, fontsize=8, va="center")
+    ax.set_xlim(0, n * 1.42)
+    ax.set_xticks(range(0, n + 1, 1000))
+    ax.spines["bottom"].set_bounds(0, n)
+    ax.set_xlabel("matches settled")
+    ax.set_ylabel("evidence, log10 e-value")
+    ax.set_title("Evidence accumulates match by match (simulated league, 5% margin, longshot bias)", loc="left", fontsize=10)
+    fig.tight_layout()
+    fig.savefig(FIG / "evidence_paths.png", dpi=170)
+    plt.close(fig)
+
+
+def real_bet_log() -> None:
+    rows = list(csv.DictReader(open(ROOT / "examples" / "naive_elo_bets.csv", newline="")))
+    odds = np.array([float(r["odds"]) for r in rows])
+    won = np.array([float(r["won"]) for r in rows])
+    q = np.array([float(r["close_prob"]) for r in rows])
+    pnl = np.where(won == 1, odds - 1, -1.0)
+    n = len(won)
+    x = np.arange(1, n + 1)
+    cs_roi = BettingCS(lo=-1, hi=float(odds.max() - 1))
+    cs_ex = BettingCS(lo=-1, hi=1)
+    roi_lo, roi_hi, ex_lo, ex_hi = [], [], [], []
+    for a, b in zip(pnl, won - q):
+        lo, hi = cs_roi.update(a)
+        roi_lo.append(lo), roi_hi.append(hi)
+        lo, hi = cs_ex.update(b)
+        ex_lo.append(lo), ex_hi.append(hi)
+    two = bet_log_eprocess(won, q, one_sided=False)
+    fig, axes = plt.subplots(1, 3, figsize=(10.5, 3.3))
+    ax = axes[0]
+    ax.fill_between(x, roi_lo, roi_hi, color=BLUE, alpha=0.18, lw=0)
+    ax.plot(x, np.cumsum(pnl) / x, color=BLUE, lw=1.4)
+    ax.axhline(0, color=INK2, lw=0.8)
+    ax.set_ylim(-0.6, 0.4)
+    ax.set_title("ROI per bet, 95% anytime band", loc="left", fontsize=9.5)
+    ax.text(n, roi_lo[-1] - 0.04, f"ends {100 * pnl.mean():.1f}%, band [{100 * roi_lo[-1]:.1f}%, {100 * roi_hi[-1]:.1f}%]",
+            ha="right", va="top", fontsize=8)
+    ax = axes[1]
+    ax.fill_between(x, ex_lo, ex_hi, color=ORANGE, alpha=0.18, lw=0)
+    ax.plot(x, np.cumsum(won - q) / x, color=ORANGE, lw=1.4)
+    ax.axhline(0, color=INK2, lw=0.8)
+    ax.set_ylim(-0.15, 0.15)
+    ax.set_title("Win rate minus closing price", loc="left", fontsize=9.5)
+    ax.text(n, ex_lo[-1] - 0.01, f"ends {100 * (won - q).mean():+.1f} points", ha="right", va="top", fontsize=8)
+    ax = axes[2]
+    path = np.asarray(two["log_e_path"]) / math.log(10)
+    ax.plot(x, path, color=AQUA, lw=1.4)
+    ax.axhline(LOG20 / math.log(10), color=INK2, lw=1, ls="--")
+    ax.axhline(0, color=INK2, lw=0.8)
+    ax.text(n * 0.02, LOG20 / math.log(10) + 0.05, "e = 20", color=INK2, fontsize=8)
+    ax.set_ylim(-1.2, 1.6)
+    ax.set_title("Evidence picks differ from the close, log10 e", loc="left", fontsize=9.5)
+    ax.text(n, -1.1, f"peak e = {math.exp(two['max_log_e']):.1f}, short of 20", ha="right", fontsize=8)
+    for a in axes:
+        a.set_xlabel("bets, in match order")
+    fig.suptitle(f"Real record: {n:,} bets from a free Elo model, holdout 2023-25 (football-data.co.uk closing odds)",
+                 x=0.01, ha="left", fontsize=10)
+    fig.tight_layout()
+    fig.savefig(FIG / "real_bet_log.png", dpi=170)
+    plt.close(fig)
+
+
+def power() -> None:
+    p = RES / "power.json"
+    if not p.exists():
+        return
+    d = json.loads(p.read_text())
+    rows = sorted(d["rows"], key=lambda r: -r["model_noise"])
+    noise = [r["model_noise"] for r in rows]
+    xs = np.arange(len(rows))
+    fig, ax = plt.subplots(figsize=(7.2, 3.6))
+    series = [("information e-process (margin-robust)", [r["eprocess_power"] for r in rows], BLUE, "o"),
+              ("profit e-process (Kelly, 5% margin)", [r["kelly_profit_test_power"] for r in rows], ORANGE, "s"),
+              (f"Diebold-Mariano, model alone, n = {max(int(k) for k in rows[0]['dm_power'])}",
+               [r["dm_power"][str(max(int(k) for k in r["dm_power"]))] for r in rows], AQUA, "^")]
+    for name, vals, col, mk in series:
+        ax.plot(xs, vals, color=col, marker=mk, ms=5, lw=1.4)
+        ax.text(xs[-1] + 0.12, vals[-1], name, color=INK, fontsize=8, va="center")
+    ax.set_xticks(xs, [f"{v:g}" for v in noise])
+    ax.set_xlim(-0.2, len(rows) + 1.9)
+    ax.set_ylim(-0.03, 1.05)
+    ax.yaxis.set_major_formatter(matplotlib.ticker.PercentFormatter(1.0, decimals=0))
+    ax.set_xlabel("model noise (bookmaker noise is 0.12; smaller = sharper model)")
+    ax.set_ylabel("share of leagues where the edge is proven")
+    ax.set_title(f"Power within 4,560 matches ({d['reps']} simulated leagues per point)", loc="left", fontsize=10)
+    fig.tight_layout()
+    fig.savefig(FIG / "power.png", dpi=170)
+    plt.close(fig)
+
+
+if __name__ == "__main__":
+    peeking()
+    evidence_paths()
+    real_bet_log()
+    power()
+    print("wrote", sorted(p.name for p in FIG.iterdir()))
