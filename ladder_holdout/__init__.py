@@ -24,6 +24,7 @@ from .ladder import (
 )
 from .ledger import PrecommitLedger, verify_certificate
 from .multiple import Leaderboard, OnlineEFDR, e_bh
+from .numeraire import HullEProcess, numeraire
 from .paired_gate import GateResult, PairedGate
 from .plan import plan
 from .referee import referee
@@ -59,6 +60,8 @@ __all__ = [
     "BatchEdgeOnsetDetector",
     "EdgeOnsetDetector",
     "detect",
+    "HullEProcess",
+    "numeraire",
     "kelly_fractions",
     "kelly_fractions_batch",
     "PrecommitLedger",

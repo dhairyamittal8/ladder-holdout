@@ -41,6 +41,28 @@ H_C: "there is a sequence θ*_1, θ*_2, ... in Θ that changes value at most C t
 
 The cost is O(C · |Θ|) per event. The price of the robustness is that the denominator grows with the number of paths: it is at most the likelihood of the true path times the number of paths, which bounds how much evidence is lost: there are at most |Θ| (|Θ| n)^C allowed paths after n events, so at most log |Θ| + C log(|Θ| n) nats.
 
+## 3b. A bookmaker who re-shades every match (`HullEProcess`, `referee(per_match=True)`)
+
+Section 3 pays for every allowed switch. A bookmaker who picks its favourite-longshot tilt afresh for every fixture needs C = n, and then the bound of section 3 is useless. The hull null removes the path from the problem.
+
+H_hull: "for every t there is a distribution π_t in the convex hull of {q_{g,t} : g ∈ Θ}, which may depend on F_{t-1} in any way, with y_t ~ π_t given F_{t-1}". It contains H_Θ and every H_C, and also every per-match mixture of members, so it is the largest null that the family can describe.
+
+**Claim 1 (validity).** Let E_t be a non-negative vector over the K outcomes, fixed before y_t, with q_{g,t} · E_t ≤ 1 for every member g. Then Π_{s≤t} E_s(y_s) is a non-negative supermartingale under every distribution in H_hull, and so is any fixed-weight mixture of such products. Fact A (Ville) applies.
+
+**Proof.** For π_t = Σ_g w_g q_{g,t} with w in the simplex, E[E_t(y_t) | F_{t-1}] = π_t · E_t = Σ_g w_g (q_{g,t} · E_t) ≤ 1. The product of factors with conditional mean at most 1 is a supermartingale, and a mixture with weights fixed in advance (here over λ) is one too. ∎
+
+The code makes the constraint hold exactly: after the solver it divides E_t by max(1, max_g q_{g,t} · E_t). So validity does not depend on how well the optimisation below converged, only power does.
+
+**Claim 2 (which E_t).** For a belief r_t (here r_t = λ p_t + (1 − λ) q_ref,t, one product per λ on a grid of 11), the E_t that maximises the expected log growth Σ_k r_{t,k} log E_k under those constraints is E_k = r_k / π*_k, where π* is the reverse information projection of r onto the hull, π* = argmin_{π ∈ hull} KL(r ‖ π). The growth is KL(r ‖ π*). If r is in the hull, E = 1 and nothing is bet.
+
+**Proof.** This is the numeraire e-variable of Larsson, Ramdas and Ruf for a finite outcome space. The problem is concave with linear constraints, so the KKT conditions hold at the optimum: r_k / E_k = Σ_g μ_g q_{g,k} with μ ≥ 0 and μ_g = 0 for slack constraints. Multiplying by E_k and summing over k gives 1 = Σ_g μ_g (q_g · E) = Σ_g μ_g, so π* := Σ_g μ_g q_g is in the hull and E_k = r_k / π*_k. For any π in the hull, KL(r ‖ π) − KL(r ‖ π*) = Σ_k r_k log(π*_k / π_k) = −Σ_k r_k log(π_k E_k / r_k) ≥ −log Σ_k π_k E_k = −log(π · E) ≥ 0 by Jensen and the constraint. So π* is the KL projection, and the optimal growth is Σ_k r_k log E_k = KL(r ‖ π*) (Grünwald, de Heide and Koolen, 2024, call π* the RIPr). ∎
+
+The solver is a log-barrier Newton method on the primal problem, vectorised over events (barrier weights 1e-2 down to 1e-9, six Newton steps each). On simulated 3-outcome football markets its growth is within 2e-5 nats per event of a 40-step solve (7e-7 on average); `tests/test_numeraire.py` checks it against brute force for K = 2.
+
+**What it costs.** The model is credited only for the part of its disagreement with the market that no re-shading of the odds explains, KL(r ‖ hull) instead of KL(r ‖ q_{θ*}). The cost does not grow with the number of events or switches, unlike section 3. A model whose only "edge" is knowing the bookmaker's tilt better than the family's single best member gets nothing, by design.
+
+**Batches and books.** With batches, the factor for batch b is 1 + u c_b D_b with D_b = mean over the batch of (E_t(y_t) − 1) and c_b = 1 / max(−mean_t min_k (E_{t,k} − 1), 1e-12), mixed over u as in section 5c. Each event's distribution given the earlier batches lies in the hull, so E[D_b | F] ≤ 0 by linearity whatever the dependence inside the batch, and E_t(y_t) ≥ min_k E_{t,k} keeps the factor non-negative. With several bookmakers the evidence is the minimum over books, as in section 5d.
+
 ## 4. Profit at the real odds (`KellyWealthEProcess`)
 
 H_profit: "for every t and every outcome k, o_t(k) · P(y_t = k | F_{t-1}) ≤ 1" (no bet has positive expected value at the quoted odds, margin included).
@@ -266,6 +288,8 @@ With `horizon=n` the threshold is c = n / α, so the probability of any false al
 - Dawid, de Rooij, Shafer, Shen, Vereshchagin and Vovk (2011). Insuring against loss of evidence in game-theoretic probability. Statistics and Probability Letters.
 - Ehm, Gneiting, Jordan and Krüger (2016). Of quantiles and expectiles: consistent scoring functions, Choquet representations and forecast rankings. JRSS B.
 - Henzi and Ziegel (2022). Valid sequential inference on probability forecast performance. Biometrika.
+- Grünwald, de Heide and Koolen (2024). Safe testing. JRSS B.
+- Larsson, Ramdas and Ruf (2024). The numeraire e-variable and reverse information projection. arXiv:2402.18810.
 - Ramdas, Yang, Wainwright and Jordan (2017). Online control of the false discovery rate with decaying memory. NeurIPS.
 - Schervish (1989). A general method for comparing probability assessors. Annals of Statistics.
 - Shin, Ramdas and Rinaldo (2023). E-detectors: a nonparametric framework for sequential change detection. New England Journal of Statistics in Data Science.

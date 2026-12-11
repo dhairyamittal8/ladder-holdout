@@ -41,6 +41,7 @@ from .eprocess import (
 )
 from .inference import diebold_mariano
 from .ledger import scaled_gain
+from .numeraire import HullEProcess
 
 
 def _log_loss(p: np.ndarray, y: np.ndarray, clip: float) -> np.ndarray:
@@ -49,7 +50,7 @@ def _log_loss(p: np.ndarray, y: np.ndarray, clip: float) -> np.ndarray:
 
 def referee(model, outcomes, odds=None, market_probs=None, alpha: float = 0.05, clip_p: float = 0.01,
             null: str = "power", max_changes: int = 0, periods=None, paths: bool = False, labels=None,
-            batches=None, closing=None, every_price: bool = True) -> dict:
+            batches=None, closing=None, every_price: bool = True, per_match: bool = False) -> dict:
     """Run the four-question referee on (n, K) model probabilities, outcomes in 0..K-1 and the market.
 
     Rows must be in time order and the model's row t must have been fixed before outcome t was known.
@@ -75,6 +76,9 @@ def referee(model, outcomes, odds=None, market_probs=None, alpha: float = 0.05, 
     the events of a batch together, so every test stays valid however the results of one batch depend on each other
     (a common shock, weather, a refereeing directive). The information, profit and calibration tests then use one
     betting factor per batch, and the accuracy intervals use the batch means of the gain. It costs a little power.
+    `per_match=True` makes the information test hold against a bookmaker who may pick a different de-vig member, or
+    any mixture of members, on every single match, chosen with hindsight of everything before it (HullEProcess, the
+    numeraire e-variable of the convex hull of the family). It replaces `max_changes`, which it covers.
     """
     p = np.asarray(model, dtype=float)
     y = np.asarray(outcomes, dtype=int)
@@ -96,6 +100,8 @@ def referee(model, outcomes, odds=None, market_probs=None, alpha: float = 0.05, 
         if max_changes:
             raise ValueError("batches and max_changes cannot be combined yet")
         starts = batch_bounds(batches)
+    if per_match and max_changes:
+        raise ValueError("per_match already allows a change on every match; leave max_changes at 0")
     families = {"point": NullFamily.point, "power": NullFamily.power, "shin": NullFamily.shin, "robust": NullFamily.robust}
     if null not in families:
         raise ValueError(f"unknown null {null!r}; choose one of {sorted(families)}")
@@ -131,6 +137,10 @@ def referee(model, outcomes, odds=None, market_probs=None, alpha: float = 0.05, 
         out["batches"] = len(starts)
 
     def information(o_b):
+        if per_match and o_b is not None:
+            e = HullEProcess(alpha=alpha, null=fam)
+            e.run(p, y, odds=o_b, batches=batches)
+            return e
         if batches is not None:
             e = BatchMarketEProcess(alpha=alpha, null=fam)
             if o_b is not None:
@@ -290,6 +300,7 @@ def _verdict(r: dict) -> str:
                    + (f" model weight {info['lambda_posterior_mean']:.2f}," if "lambda_posterior_mean" in info else "")
                    + f" null {info['null_method']}"
                    + (f" with up to {info['null_max_changes']} switches" if info.get("null_max_changes") else "")
+                   + (", free to change on every match" if str(info.get("null_scope", "")).startswith("per match") else "")
                    + (f", settled by {info['batches']} batches" if "batches" in info else "")
                    + (f", against each of {len(info['books'])} bookmakers, hardest {info['hardest_book']}"
                       if "books" in info else "") + ")")

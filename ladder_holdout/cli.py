@@ -1,7 +1,7 @@
 """Command line.
 
     ladder-holdout gate predictions.csv --kind 1x2 --out gate_log.json   # one-shot paired gate (below)
-    ladder-holdout referee forecasts.csv [--null power|robust] [--max-changes 3] [--json out.json] # three-question anytime-valid referee
+    ladder-holdout referee forecasts.csv [--null power|robust] [--max-changes 3 | --per-match] [--json out.json] # three-question anytime-valid referee
     ladder-holdout verify certificate.json                                # check a proof-of-edge certificate offline
     ladder-holdout ledger init book.json --model elo --null robust        # a proof-of-edge ledger kept on disk
     ladder-holdout ledger commit book.json --csv forecasts.csv            # event_id,starts_at,model_<k>... (before kick-off)
@@ -120,10 +120,12 @@ def _load_referee(path: str, need_outcome: bool = True):
     return p, y, out
 
 
-def run_referee(path: str, null: str = "power", alpha: float = 0.05, max_changes: int = 0) -> dict:
+def run_referee(path: str, null: str = "power", alpha: float = 0.05, max_changes: int = 0,
+                per_match: bool = False) -> dict:
     from .referee import referee
     p, y, market = _load_referee(path)
-    return referee(p, y, alpha=alpha, null=null, max_changes=max_changes, labels=_outcome_labels(path), **market)
+    return referee(p, y, alpha=alpha, null=null, max_changes=max_changes, labels=_outcome_labels(path),
+                   per_match=per_match, **market)
 
 
 def run_leaderboard(path: str, null: str = "robust", alpha: float = 0.05, max_changes: int = 0,
@@ -338,6 +340,8 @@ def _main(argv=None) -> int:
                     help="de-vig family the model has to beat (only used with odds_ columns)")
     rf.add_argument("--max-changes", type=int, default=0,
                     help="let the bookmaker's de-vig member change this many times (drifting bias)")
+    rf.add_argument("--per-match", action="store_true",
+                    help="let the bookmaker pick any de-vig member, or mixture, on every match (covers --max-changes)")
     rf.add_argument("--alpha", type=float, default=0.05)
     rf.add_argument("--json", help="write the full result here")
     vf = sub.add_parser("verify", help="recompute and check a proof-of-edge certificate")
@@ -391,6 +395,7 @@ def _main(argv=None) -> int:
     rp.add_argument("--title", default=None)
     rp.add_argument("--null", choices=["point", "power", "shin", "robust"], default="robust")
     rp.add_argument("--max-changes", type=int, default=0)
+    rp.add_argument("--per-match", action="store_true")
     rp.add_argument("--alpha", type=float, default=0.05)
     pl = sub.add_parser("plan", help="how many events until a yes, if the model is right, half right, or has no edge")
     pl.add_argument("csv", help="model_<k> and odds_<k> (or market_<k>) for representative events; outcome not needed")
@@ -438,7 +443,7 @@ def _main(argv=None) -> int:
         from .report import html_report
         p, y, market = _load_referee(a.csv)
         page = html_report(p, y, title=a.title or f"{Path(a.csv).name}: model vs market", alpha=a.alpha, null=a.null,
-                           max_changes=a.max_changes, source_bytes=Path(a.csv).read_bytes(),
+                           max_changes=a.max_changes, per_match=a.per_match, source_bytes=Path(a.csv).read_bytes(),
                            labels=_outcome_labels(a.csv), **market)
         Path(a.out).write_text(page, encoding="utf-8")
         print(f"report written to {a.out} ({len(y)} events). Open it in any browser; it needs no internet.")
@@ -489,7 +494,7 @@ def _main(argv=None) -> int:
     if a.cmd == "ledger":
         return run_ledger(a)
     if a.cmd == "referee":
-        r = run_referee(a.csv, a.null, a.alpha, a.max_changes)
+        r = run_referee(a.csv, a.null, a.alpha, a.max_changes, a.per_match)
         print(f"{r['events']} events" + (f" in {r['batches']} batches (the `batch` column): every test is valid however"
                                          " results inside a batch depend on each other" if "batches" in r else "")
               + ". Research output only, not advice.")

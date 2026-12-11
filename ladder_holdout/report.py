@@ -138,7 +138,7 @@ def _card(question: str, yes: bool, answer_yes: str, answer_no: str, detail: str
 
 def html_report(model, outcomes, odds=None, market_probs=None, *, title: str = "Model vs market", alpha: float = 0.05,
                 null: str = "robust", max_changes: int = 0, periods=None, source_bytes: bytes | None = None,
-                labels=None, batches=None, closing=None) -> str:
+                labels=None, batches=None, closing=None, per_match: bool = False) -> str:
     """Run the referee, edge map and late-edge detector and return one HTML page (a string).
 
     `labels` names the outcomes (e.g. ["home", "draw", "away"]) where the page mentions one.
@@ -156,7 +156,7 @@ def html_report(model, outcomes, odds=None, market_probs=None, *, title: str = "
     else:
         mk = {"odds": np.asarray(odds, float)} if odds is not None else {"market_probs": np.asarray(market_probs, float)}
     r = referee(p, y, alpha=alpha, null=null, max_changes=max_changes, periods=periods, paths=True,
-                labels=labels, batches=batches, closing=closing, **mk)
+                labels=labels, batches=batches, closing=closing, per_match=per_match, **mk)
     fam = _FAMILIES[null]() if odds is not None else NullFamily.point()
     em = edge_map(p, y, alpha=alpha, null=fam, periods=periods, batches=batches, **mk)
     ds = detect(p, y, alpha=alpha, null=fam, batches=batches,
@@ -181,7 +181,9 @@ def html_report(model, outcomes, odds=None, market_probs=None, *, title: str = "
     cards = [
         _card("Does the model know something the market does not?", info["rejected_at_alpha"], "Yes, shown", "Not shown",
               f"Evidence peaked at e = {_fmt_e(info['max_log_e'])} (anytime p = {_p(info['anytime_p'])}) against {null_txt}"
-              + (f", allowing {max_changes} changes" if max_changes else "") + "."),
+              + (f", allowing {max_changes} changes" if max_changes else "")
+              + (", even if the bookmaker changes its margin removal on every match" if per_match and odds is not None else "")
+              + "."),
     ]
     if prof is not None:
         cards.append(_card("Could it make money at these odds, margin included?", prof["rejected_at_alpha"], "Yes, shown",
@@ -345,7 +347,7 @@ match up to noise. This table only describes; the test is the card above.</p>
 <tr><td>Diebold-Mariano p (fixed-sample, for comparison only)</td><td class=n>{acc['dm_p_two_sided']:.3g}</td></tr>
 <tr><td>late-edge detector: alarm at, onset estimate</td><td class=n>{ds['alarm_at'] or '-'}, {ds['onset_estimate'] or '-'}</td></tr>
 </tbody></table>
-<p class="foot">ladder-holdout {__version__}. Null family: {html.escape(null)}{f", up to {max_changes} changes" if max_changes else ""}.{f" Settled in {r['batches']} batches, so the tests and the segment map hold however results inside a batch depend on each other." if batches is not None else ""}
+<p class="foot">ladder-holdout {__version__}. Null family: {html.escape(null)}{f", up to {max_changes} changes" if max_changes else ""}{", free to change on every match" if per_match and odds is not None else ""}.{f" Settled in {r['batches']} batches, so the tests and the segment map hold however results inside a batch depend on each other." if batches is not None else ""}
 Input fingerprint (SHA-256): <code>{fp}</code>. Valid only if each forecast was fixed before its outcome; lock forecasts
 in advance with <code>ladder-holdout ledger</code> to prove it. Methods and proofs: THEORY.md.</p>
 </div><script type="application/json" id="lh-data">{json.dumps(data)}</script><script>{_JS}</script></body></html>"""
