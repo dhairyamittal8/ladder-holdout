@@ -275,6 +275,8 @@ World A was run again with 2,000 records because one cell read 5.25% in the firs
 
 The exact confidence sequence for the accuracy gain missed a constant mean at some time in at most 3.8% of runs (2,000 events, 400 runs, three distributions including one where 3% of events bring a large gain). The asymptotic one did not hold up early on that last distribution: it missed in 41% of runs when read from event 30, because the rare large gains had not appeared yet and the interval was far too narrow. The referee now trusts it only when the gains pass Cochran's rule (at least 100 events and n ≥ 25 × skewness²); otherwise it says "undecided" and how many events it needs. On a single final look, with big gains as rare as 1 in 300, the guarded interval never missed more than 0.35% of the time, against up to 76% unguarded.
 
+The calibration test was attacked the same way, with 1,000 records of 1,500 events each whose outcomes follow the model's own probabilities: football-like forecasts, very sharp ones, very flat ones, and an adaptive model that leans on whatever has won most often so far. The worst false alarm rate was 3.6% (bound 5%). When the truth was the model flattened (p^0.8, an overconfident model) it was caught in 80% of runs and the suggested tempering averaged 0.80; when sharpened (p^1.25) it was caught in 92% and the suggestion averaged 1.25. So the tempering it suggests is the right fix, not only a warning.
+
 The tamper fuzzer makes 400 random single edits to a certificate of 80 matches settled in rounds, each round anchored:
 
 - **A forger who edits and does not rehash** was caught every time, for every kind of edit.

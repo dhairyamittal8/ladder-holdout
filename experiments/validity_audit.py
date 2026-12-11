@@ -25,12 +25,15 @@ Also checked:
   E  confidence sequences: time-uniform miss rate of the betting CS (exact) and the asymptotic CS for a constant mean
   G  the guard on the asymptotic CS (clt_ok: Cochran's rule n >= 25 skewness^2): one final look at n events, for
      rare large gains of different rarity; miss rate of the interval when the guard trusts it, and how often it does
+  H  the calibration e-process: outcomes drawn from the model's own probabilities (football-like, very sharp, very
+     flat, and an adaptive model that leans on the results so far); rejection rate over the whole record, and its
+     power when the model is really over- or underconfident
   F  tamper fuzzing: random single edits to a certificate, by a naive forger (no rehash) and by a careful forger who
      rebuilds every hash, including anchors; the careful forger is checked twice, from the file alone and against the
      heads that were really published
 
 Writes results/validity_audit.json. Usage: python experiments/validity_audit.py [reps] [workers]
-(python experiments/validity_audit.py guard reruns only G and merges it into the existing file)
+(python experiments/validity_audit.py guard, or calibration, reruns only G, or only H, and merges it in)
 """
 
 from __future__ import annotations
@@ -50,6 +53,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from ladder_holdout.eprocess import (  # noqa: E402
+    CalibrationEProcess,
     KellyWealthEProcess,
     MarketEProcess,
     NullFamily,
@@ -206,6 +210,59 @@ def asymptotic_guard(reps: int = 2000) -> dict:
     return res
 
 
+def _calibration_forecasts(kind: str, n: int, rng) -> np.ndarray | None:
+    """Forecasts fixed before each outcome. None means 'adaptive': built inside the loop from past results."""
+    if kind == "football":
+        lg = simulate_league(20, 2, seed=int(rng.integers(1 << 30)))
+        q = lg.true_probs
+        return q[np.arange(n) % len(q)]
+    if kind == "sharp":
+        return rng.dirichlet([0.3, 0.3, 0.3], size=n)
+    if kind == "flat":
+        return rng.dirichlet([20.0, 20.0, 20.0], size=n)
+    return None
+
+
+def calibration_audit(reps: int = 1000, n: int = 1500) -> dict:
+    """H: false alarms of CalibrationEProcess when the model is calibrated, and its power when it is not."""
+    rng = np.random.default_rng(13)
+    thr = math.log(1 / ALPHA)
+    res: dict = {"null": {}, "power": {}, "events": n, "reps": reps,
+                 "binomial_se_at_alpha": math.sqrt(ALPHA * (1 - ALPHA) / reps)}
+    for kind in ("football", "sharp", "flat", "adaptive"):
+        hits = 0
+        for _ in range(reps):
+            p = _calibration_forecasts(kind, n, rng)
+            if p is None:  # adaptive: a confident guess at whatever has won most often so far
+                counts = np.ones(3)
+                p = np.empty((n, 3))
+                y = np.empty(n, dtype=int)
+                for t in range(n):
+                    f = counts / counts.sum()
+                    p[t] = 0.5 * f ** 3 / (f ** 3).sum() + 0.5 * rng.dirichlet([2.0, 2.0, 2.0])
+                    y[t] = rng.choice(3, p=p[t])
+                    counts[y[t]] += 1
+            else:
+                y = draw(p, rng)
+            ce = CalibrationEProcess(alpha=ALPHA)
+            ce.run(p, y)
+            hits += ce.max_log_e >= thr
+        res["null"][kind] = hits / reps
+    for beta_true, label in ((0.8, "overconfident (truth = p ** 0.8)"), (1.25, "underconfident (truth = p ** 1.25)")):
+        hits, means = 0, []
+        for _ in range(max(reps // 4, 50)):
+            p = _calibration_forecasts("football", n, rng)
+            t = p ** beta_true
+            y = draw(t / t.sum(axis=1, keepdims=True), rng)
+            ce = CalibrationEProcess(alpha=ALPHA)
+            ce.run(p, y)
+            hits += ce.max_log_e >= thr
+            means.append(ce.beta_mean)
+        res["power"][label] = {"detected": hits / max(reps // 4, 50), "mean_suggested_tempering": float(np.mean(means))}
+    res["max_null_rejection_rate"] = max(res["null"].values())
+    return res
+
+
 def _rehash(cert: dict) -> dict:
     head = "0" * 64
     for k, e in enumerate(cert["entries"]):
@@ -315,7 +372,8 @@ def main() -> None:
            "worlds": worlds, "rejection_rates": table, "max_rejection_rate": max(rates.values()),
            "world_A_confirmation": {"reps": 5 * REPS, "rates": confirm,
                                     "binomial_se_at_alpha": math.sqrt(ALPHA * (1 - ALPHA) / (5 * REPS))},
-           "confidence_sequences": cs, "asymptotic_guard": asymptotic_guard(), "tamper_fuzz": fuzz, "seconds": round(time.time() - t0, 1)}
+           "confidence_sequences": cs, "asymptotic_guard": asymptotic_guard(),
+           "calibration": calibration_audit(), "tamper_fuzz": fuzz, "seconds": round(time.time() - t0, 1)}
     OUT.write_text(json.dumps(res, indent=1))
     print(json.dumps({"rejection_rates": table, "max": res["max_rejection_rate"], "confirm_A": confirm, "cs": cs}, indent=1))
     for mode, rows_ in fuzz.items():
@@ -324,10 +382,12 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    if len(sys.argv) > 1 and sys.argv[1] == "guard":
+    if len(sys.argv) > 1 and sys.argv[1] in ("guard", "calibration"):
+        key, fn = {"guard": ("asymptotic_guard", asymptotic_guard),
+                   "calibration": ("calibration", calibration_audit)}[sys.argv[1]]
         res = json.loads(OUT.read_text())
-        res["asymptotic_guard"] = asymptotic_guard()
+        res[key] = fn()
         OUT.write_text(json.dumps(res, indent=1))
-        print(json.dumps(res["asymptotic_guard"], indent=1))
+        print(json.dumps(res[key], indent=1))
     else:
         main()

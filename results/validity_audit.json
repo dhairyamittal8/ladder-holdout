@@ -354,5 +354,27 @@
    "trusted": 0.0,
    "miss_when_trusted": 0.0
   }
+ },
+ "calibration": {
+  "null": {
+   "football": 0.036,
+   "sharp": 0.031,
+   "flat": 0.019,
+   "adaptive": 0.03
+  },
+  "power": {
+   "overconfident (truth = p ** 0.8)": {
+    "detected": 0.796,
+    "mean_suggested_tempering": 0.8030091413446813
+   },
+   "underconfident (truth = p ** 1.25)": {
+    "detected": 0.92,
+    "mean_suggested_tempering": 1.250572419538233
+   }
+  },
+  "events": 1500,
+  "reps": 1000,
+  "binomial_se_at_alpha": 0.006892024376045111,
+  "max_null_rejection_rate": 0.036
  }
 }
