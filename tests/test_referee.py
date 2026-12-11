@@ -99,6 +99,10 @@ def test_accuracy_against_every_devig_member_is_no_looser_than_proportional_and_
     fam["lower_asymptotic"] = -0.002
     assert "proportional de-vig only" in _verdict(r)
     fam["lower_asymptotic"] = 0.0005
+    fam["asymptotic_trusted"] = False  # some member's gains too skewed for the normal approximation: not shown
+    assert "proportional de-vig only" in _verdict(r)
+    fam["asymptotic_trusted"] = True
+    r["accuracy"]["gain_asymptotic_cs_trusted"] = True
     assert "accuracy: model better (asymptotic CS only)" in _verdict(r)
 
 

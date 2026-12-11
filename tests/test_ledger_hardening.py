@@ -4,6 +4,7 @@ import hashlib
 import json
 from datetime import datetime, timedelta, timezone
 
+import numpy as np
 import pytest
 
 from ladder_holdout.eprocess import NullFamily
@@ -159,7 +160,6 @@ def test_cli_verify_reports_malformed_json(tmp_path):
 
 
 def test_betting_cs_flags_an_empty_intersection_and_keeps_a_valid_interval():
-    import numpy as np
 
     from ladder_holdout.eprocess import BettingCS, betting_cs_batch
 
@@ -179,7 +179,6 @@ def test_betting_cs_flags_an_empty_intersection_and_keeps_a_valid_interval():
 
 
 def test_empty_and_tiny_inputs_give_clear_errors():
-    import numpy as np
 
     from ladder_holdout.eprocess import KellyWealthEProcess, MarketEProcess, bet_log_eprocess
     from ladder_holdout.referee import referee
@@ -245,3 +244,28 @@ def test_published_heads_catch_a_careful_forger(tmp_path):
     f.write_text(json.dumps(bad))
     h.write_text(f"commit 1: {real}\ncommit 2: {real2}\n")
     assert main(["verify", str(f), "--published", str(h)]) == 1
+
+
+def test_asymptotic_cs_not_trusted_when_skewed():
+    from ladder_holdout.eprocess import asymptotic_cs
+
+    rare = np.full(150, -0.01)
+    rare[[20, 90]] = 0.9  # two rare big gains: skewness about 8, Cochran's rule wants ~1,700 events
+    a = asymptotic_cs(rare)
+    assert not a["clt_ok"] and a["skewness"] > 5
+    assert not asymptotic_cs(np.full(500, -0.01))["clt_ok"]  # no spread at all
+    assert asymptotic_cs(np.random.default_rng(0).normal(0.0, 1.0, 300))["clt_ok"]
+    assert not asymptotic_cs(np.random.default_rng(0).normal(0.0, 1.0, 60))["clt_ok"]  # below the minimum size
+
+
+def test_referee_does_not_call_accuracy_from_untrusted_asymptotic_cs():
+    from ladder_holdout.referee import _verdict as verdict
+
+    acc = {"gain_cs_log_loss": [-0.1, 0.2], "gain_asymptotic_cs_log_loss": [0.01, 0.05], "gain_log_loss": 0.03,
+           "gain_asymptotic_cs_trusted": False, "gain_skewness": 8.0}
+    r = {"alpha": 0.05, "n": 150, "information": {"rejected_at_alpha": False, "max_log_e": 0.0, "anytime_p": 1.0,
+         "lambda_posterior_mean": 0.5, "null_method": "point"}, "profit": None, "accuracy": acc}
+    txt = verdict(r)
+    assert "accuracy: undecided" in txt and "too skewed" in txt and "1600 events" in txt
+    acc["gain_asymptotic_cs_trusted"] = True
+    assert "model better (asymptotic CS only)" in verdict(r)

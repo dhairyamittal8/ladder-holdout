@@ -156,7 +156,8 @@ def html_report(model, outcomes, odds=None, market_probs=None, *, title: str = "
     alo, ahi = acc["gain_asymptotic_cs_log_loss"]
     every = acc.get("vs_every_devig")
     acc_yes = lo > 0 and (every is None or every["lower_exact"] > 0)
-    acc_asym = (not acc_yes) and alo > 0 and (every is None or every["lower_asymptotic"] > 0)
+    acc_asym = ((not acc_yes) and alo > 0 and acc.get("gain_asymptotic_cs_trusted", True)
+                and (every is None or (every["lower_asymptotic"] > 0 and every.get("asymptotic_trusted", True))))
     null_txt = {"point": "the market's proportional fair price", "power": "every power de-vig of the odds",
                 "shin": "every Shin de-vig of the odds", "robust": "every power and Shin de-vig of the odds"}[null]
     if odds is None:

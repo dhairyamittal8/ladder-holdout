@@ -100,6 +100,8 @@ def referee(model, outcomes, odds=None, market_probs=None, alpha: float = 0.05, 
         "gain_cs_no_constant_mean": cs.empty,
         "gain_asymptotic_cs_log_loss": list(acs["interval"]),
         "gain_asymptotic_cs_note": "time-uniform CLT (Waudby-Smith et al. 2024): tighter, valid as n grows",
+        "gain_asymptotic_cs_trusted": acs["clt_ok"],
+        "gain_skewness": acs["skewness"],
         "dm_stat": dm.stat,
         "dm_p_two_sided": dm.p_two_sided,
         "dm_note": "fixed-sample test: valid only if n was fixed in advance and looked at once",
@@ -113,7 +115,8 @@ def referee(model, outcomes, odds=None, market_probs=None, alpha: float = 0.05, 
         ll_f = -np.log(np.clip(qf[:, np.arange(n), y], clip_p, 1.0))  # (G, n)
         g = ll_f - ll_model[None, :]
         exact = betting_cs_batch(g / m, alpha=alpha) * m
-        alow = np.array([asymptotic_cs(row, alpha=alpha)["interval"][0] for row in g])
+        arows = [asymptotic_cs(row, alpha=alpha) for row in g]
+        alow = np.array([a["interval"][0] for a in arows])
         hard = int(np.argmin(g.mean(axis=1)))
         out["accuracy"]["vs_every_devig"] = {
             "members": len(fam.params),
@@ -121,6 +124,7 @@ def referee(model, outcomes, odds=None, market_probs=None, alpha: float = 0.05, 
             "hardest_member": fam.members()[hard],
             "lower_exact": float(exact[:, 0].min()),
             "lower_asymptotic": float(alow.min()),
+            "asymptotic_trusted": all(a["clt_ok"] for a in arows),
             "note": "intersection-union: lower bounds hold for 'model beats every de-vig member' with no multiplicity cost",
         }
 
@@ -154,6 +158,10 @@ def _verdict(r: dict) -> str:
         word = "accuracy: model better"
     elif hi < 0:
         word = "accuracy: market better"
+    elif (alo > 0 or ahi < 0) and not acc.get("gain_asymptotic_cs_trusted", True):
+        word = ("accuracy: undecided (the asymptotic CS leans " + ("model" if alo > 0 else "market")
+                + f", but the gains are too skewed to trust it yet: skewness {acc['gain_skewness']:.1f} needs"
+                  f" {max(100, math.ceil(25 * acc['gain_skewness'] ** 2))} events)")
     elif alo > 0:
         word = "accuracy: model better (asymptotic CS only)"
     elif ahi < 0:
@@ -162,7 +170,7 @@ def _verdict(r: dict) -> str:
         word = "accuracy: undecided"
     if fam is not None and word.startswith("accuracy: model better"):
         key = "lower_exact" if lo > 0 else "lower_asymptotic"
-        if fam[key] <= 0:
+        if fam[key] <= 0 or (key == "lower_asymptotic" and not fam.get("asymptotic_trusted", True)):
             word = (f"accuracy: better than proportional de-vig only, not shown against every margin removal"
                     f" (hardest member {fam['hardest_member']})")
     lines.append(f"{word} (log-loss gain {acc['gain_log_loss']:+.5f}; {100 * (1 - a):.0f}% anytime CS exact [{lo:+.4f}, {hi:+.4f}],"

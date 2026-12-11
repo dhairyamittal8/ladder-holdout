@@ -1,0 +1,358 @@
+{
+ "alpha": 0.05,
+ "reps": 400,
+ "matches_per_record": 1520,
+ "binomial_se_at_alpha": 0.010897247358851683,
+ "worlds": {
+  "A": "point null, model vs proportional market",
+  "B": "robust null (power + Shin), one member true",
+  "C": "robust null, true member switches twice (max_changes=2)",
+  "D": "profit null at the quoted odds (Kelly)"
+ },
+ "rejection_rates": {
+  "A": {
+   "copy": 0.0,
+   "noise": 0.03,
+   "longshot": 0.025,
+   "confident": 0.0525,
+   "learner": 0.0325,
+   "truth": 0.0
+  },
+  "B": {
+   "copy": 0.0,
+   "noise": 0.0025,
+   "longshot": 0.0,
+   "confident": 0.0,
+   "learner": 0.0025,
+   "truth": 0.0
+  },
+  "C": {
+   "copy": 0.0,
+   "noise": 0.0,
+   "longshot": 0.0,
+   "confident": 0.0,
+   "learner": 0.0025,
+   "truth": 0.0
+  },
+  "D": {
+   "copy": 0.0,
+   "noise": 0.0,
+   "longshot": 0.0025,
+   "confident": 0.0,
+   "learner": 0.0,
+   "truth": 0.0
+  }
+ },
+ "max_rejection_rate": 0.0525,
+ "world_A_confirmation": {
+  "reps": 2000,
+  "rates": {
+   "copy": 0.0,
+   "noise": 0.024,
+   "longshot": 0.0295,
+   "confident": 0.033,
+   "learner": 0.034,
+   "truth": 0.0
+  },
+  "binomial_se_at_alpha": 0.004873397172404482
+ },
+ "confidence_sequences": {
+  "uniform[-1,1] shifted": {
+   "betting_cs_miss": 0.0375,
+   "n": 2000,
+   "reps": 400,
+   "asymptotic_cs_miss_after_30": 0.0275,
+   "asymptotic_cs_miss_after_200": 0.0275,
+   "asymptotic_cs_miss_after_1000": 0.015
+  },
+  "skewed beta": {
+   "betting_cs_miss": 0.0325,
+   "n": 2000,
+   "reps": 400,
+   "asymptotic_cs_miss_after_30": 0.035,
+   "asymptotic_cs_miss_after_200": 0.0325,
+   "asymptotic_cs_miss_after_1000": 0.015
+  },
+  "rare large gains": {
+   "betting_cs_miss": 0.0075,
+   "n": 2000,
+   "reps": 400,
+   "asymptotic_cs_miss_after_30": 0.41,
+   "asymptotic_cs_miss_after_200": 0.0625,
+   "asymptotic_cs_miss_after_1000": 0.0175
+  }
+ },
+ "tamper_fuzz": {
+  "naive": {
+   "probs": {
+    "trials": 44,
+    "flagged": 44,
+    "passed_same_evidence": 0,
+    "passed_changed": 0
+   },
+   "duplicate": {
+    "trials": 54,
+    "flagged": 54,
+    "passed_same_evidence": 0,
+    "passed_changed": 0
+   },
+   "committed_at": {
+    "trials": 46,
+    "flagged": 46,
+    "passed_same_evidence": 0,
+    "passed_changed": 0
+   },
+   "delete": {
+    "trials": 48,
+    "flagged": 48,
+    "passed_same_evidence": 0,
+    "passed_changed": 0
+   },
+   "starts_at": {
+    "trials": 40,
+    "flagged": 40,
+    "passed_same_evidence": 0,
+    "passed_changed": 0
+   },
+   "swap": {
+    "trials": 40,
+    "flagged": 40,
+    "passed_same_evidence": 0,
+    "passed_changed": 0
+   },
+   "outcome": {
+    "trials": 42,
+    "flagged": 42,
+    "passed_same_evidence": 0,
+    "passed_changed": 0
+   },
+   "odds": {
+    "trials": 50,
+    "flagged": 50,
+    "passed_same_evidence": 0,
+    "passed_changed": 0
+   },
+   "nonce": {
+    "trials": 36,
+    "flagged": 36,
+    "passed_same_evidence": 0,
+    "passed_changed": 0
+   }
+  },
+  "careful": {
+   "nonce": {
+    "trials": 45,
+    "flagged": 45,
+    "passed_same_evidence": 0,
+    "passed_changed": 0
+   },
+   "outcome": {
+    "trials": 46,
+    "flagged": 0,
+    "passed_same_evidence": 0,
+    "passed_changed": 46
+   },
+   "committed_at": {
+    "trials": 54,
+    "flagged": 54,
+    "passed_same_evidence": 0,
+    "passed_changed": 0
+   },
+   "swap": {
+    "trials": 39,
+    "flagged": 5,
+    "passed_same_evidence": 34,
+    "passed_changed": 0
+   },
+   "probs": {
+    "trials": 48,
+    "flagged": 48,
+    "passed_same_evidence": 0,
+    "passed_changed": 0
+   },
+   "delete": {
+    "trials": 52,
+    "flagged": 52,
+    "passed_same_evidence": 0,
+    "passed_changed": 0
+   },
+   "starts_at": {
+    "trials": 40,
+    "flagged": 0,
+    "passed_same_evidence": 40,
+    "passed_changed": 0
+   },
+   "duplicate": {
+    "trials": 42,
+    "flagged": 39,
+    "passed_same_evidence": 3,
+    "passed_changed": 0
+   },
+   "odds": {
+    "trials": 34,
+    "flagged": 34,
+    "passed_same_evidence": 0,
+    "passed_changed": 0
+   }
+  },
+  "careful_vs_published": {
+   "delete": {
+    "trials": 59,
+    "flagged": 58,
+    "passed_same_evidence": 1,
+    "passed_changed": 0
+   },
+   "probs": {
+    "trials": 53,
+    "flagged": 53,
+    "passed_same_evidence": 0,
+    "passed_changed": 0
+   },
+   "odds": {
+    "trials": 39,
+    "flagged": 39,
+    "passed_same_evidence": 0,
+    "passed_changed": 0
+   },
+   "swap": {
+    "trials": 37,
+    "flagged": 37,
+    "passed_same_evidence": 0,
+    "passed_changed": 0
+   },
+   "outcome": {
+    "trials": 39,
+    "flagged": 39,
+    "passed_same_evidence": 0,
+    "passed_changed": 0
+   },
+   "nonce": {
+    "trials": 36,
+    "flagged": 36,
+    "passed_same_evidence": 0,
+    "passed_changed": 0
+   },
+   "duplicate": {
+    "trials": 58,
+    "flagged": 58,
+    "passed_same_evidence": 0,
+    "passed_changed": 0
+   },
+   "committed_at": {
+    "trials": 48,
+    "flagged": 48,
+    "passed_same_evidence": 0,
+    "passed_changed": 0
+   },
+   "starts_at": {
+    "trials": 31,
+    "flagged": 31,
+    "passed_same_evidence": 0,
+    "passed_changed": 0
+   }
+  }
+ },
+ "seconds": 567.1,
+ "asymptotic_guard": {
+  "big gain 0.1, n 100": {
+   "miss_unguarded": 0.027,
+   "trusted": 0.0635,
+   "miss_when_trusted": 0.0
+  },
+  "big gain 0.1, n 200": {
+   "miss_unguarded": 0.0085,
+   "trusted": 0.6365,
+   "miss_when_trusted": 0.0
+  },
+  "big gain 0.1, n 500": {
+   "miss_unguarded": 0.0035,
+   "trusted": 1.0,
+   "miss_when_trusted": 0.0035
+  },
+  "big gain 0.1, n 1000": {
+   "miss_unguarded": 0.0025,
+   "trusted": 1.0,
+   "miss_when_trusted": 0.0025
+  },
+  "big gain 0.1, n 3000": {
+   "miss_unguarded": 0.0015,
+   "trusted": 1.0,
+   "miss_when_trusted": 0.0015
+  },
+  "big gain 0.03, n 100": {
+   "miss_unguarded": 0.0515,
+   "trusted": 0.0,
+   "miss_when_trusted": 0.0
+  },
+  "big gain 0.03, n 200": {
+   "miss_unguarded": 0.0165,
+   "trusted": 0.0,
+   "miss_when_trusted": 0.0
+  },
+  "big gain 0.03, n 500": {
+   "miss_unguarded": 0.016,
+   "trusted": 0.0565,
+   "miss_when_trusted": 0.0
+  },
+  "big gain 0.03, n 1000": {
+   "miss_unguarded": 0.005,
+   "trusted": 0.8815,
+   "miss_when_trusted": 0.0
+  },
+  "big gain 0.03, n 3000": {
+   "miss_unguarded": 0.003,
+   "trusted": 1.0,
+   "miss_when_trusted": 0.003
+  },
+  "big gain 0.01, n 100": {
+   "miss_unguarded": 0.369,
+   "trusted": 0.0,
+   "miss_when_trusted": 0.0
+  },
+  "big gain 0.01, n 200": {
+   "miss_unguarded": 0.1395,
+   "trusted": 0.0,
+   "miss_when_trusted": 0.0
+  },
+  "big gain 0.01, n 500": {
+   "miss_unguarded": 0.035,
+   "trusted": 0.0,
+   "miss_when_trusted": 0.0
+  },
+  "big gain 0.01, n 1000": {
+   "miss_unguarded": 0.0125,
+   "trusted": 0.0,
+   "miss_when_trusted": 0.0
+  },
+  "big gain 0.01, n 3000": {
+   "miss_unguarded": 0.005,
+   "trusted": 0.8495,
+   "miss_when_trusted": 0.0
+  },
+  "big gain 0.003, n 100": {
+   "miss_unguarded": 0.7565,
+   "trusted": 0.0,
+   "miss_when_trusted": 0.0
+  },
+  "big gain 0.003, n 200": {
+   "miss_unguarded": 0.557,
+   "trusted": 0.0,
+   "miss_when_trusted": 0.0
+  },
+  "big gain 0.003, n 500": {
+   "miss_unguarded": 0.2115,
+   "trusted": 0.0,
+   "miss_when_trusted": 0.0
+  },
+  "big gain 0.003, n 1000": {
+   "miss_unguarded": 0.055,
+   "trusted": 0.0,
+   "miss_when_trusted": 0.0
+  },
+  "big gain 0.003, n 3000": {
+   "miss_unguarded": 0.0195,
+   "trusted": 0.0,
+   "miss_when_trusted": 0.0
+  }
+ }
+}

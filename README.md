@@ -2,7 +2,7 @@
 
 **A referee for "my model beats the market" claims that cannot be fooled by peeking, by trying many models, by choosing how to strip the bookmaker's margin, or by quietly deleting the losses.**
 
-Version 0.4 adds an anytime-valid, tamper-evident proof-of-edge system on top of the original Ladder holdout oracle (still here, described in the second half). Everything is numpy-only, free, and tested (156 tests, CI on Python 3.10 and 3.12). Every validity claim is proved in [THEORY.md](THEORY.md).
+Version 0.4 adds an anytime-valid, tamper-evident proof-of-edge system on top of the original Ladder holdout oracle (still here, described in the second half). Everything is numpy-only, free, and tested (158 tests, CI on Python 3.10 and 3.12). Every validity claim is proved in [THEORY.md](THEORY.md).
 
 ## In plain English
 
@@ -28,7 +28,7 @@ It does not find edges and it is not betting advice. Its job is to tell you chea
 
 ```bash
 pip install -e ".[dev]"
-pytest -q                                          # 156 tests
+pytest -q                                          # 158 tests
 python examples/tour.py                            # the v0.4 API in one page: referee, leaderboard, edge map, detector
 python examples/proof_of_edge.py                   # lock forecasts and odds, settle, certify, then try 5 ways to cheat
 ladder-holdout verify examples/out/certificate.json --require-anchors
@@ -240,6 +240,29 @@ The odds are locked in with each forecast (`commit(..., odds=...)`), so cheat 5 
 
 *Simulated (seeded). The sharp model's information evidence passes e = 20 early and keeps growing; turning that information into profit against a 5% margin takes far longer. The pure-noise model touches e = 20 for a moment near match 50: in this simulation the bookmaker's prices are themselves noisy, so the null "the market is calibrated" is false and a lucky noise model can catch it briefly. Across 200 leagues that happened 3% of the time (the noise 1.0 row of the power table).*
 
+### 6. Every guarantee, attacked
+
+`python experiments/validity_audit.py 400 4` (about 10 minutes, output in `results/validity_audit.json`) tries to break the guarantees with the forecasts most likely to fool a test, in worlds where there is no edge by construction. The models are the market itself, the market plus noise, the market pushed towards longshots or favourites, an online recalibration that refits after every result on the very data it is tested on, and the true margin removal itself (a better de-vig, not information). Each record has 1,520 matches and is checked after every match; a rejection means the evidence reached e = 20 at any time.
+
+| World (no edge by construction) | worst false alarm rate | stated bound |
+|---|---:|---:|
+| A. Point null, model against the proportional market | 3.4% (2,000 runs) | 5% |
+| B. Margin-robust null, one power or Shin member true | 0.25% | 5% |
+| C. Robust null, the true member switches twice (`max_changes=2`) | 0.25% | 5% |
+| D. Profit at the quoted odds (Kelly wealth) | 0.25% | 5% |
+
+World A was run again with 2,000 records because one cell read 5.25% in the first 400 (standard error 1.1 points); with five times the runs the worst cell is 3.4%, so that reading was noise. Copying the market, or knowing the true de-vig exactly, never raised a false alarm under the robust null.
+
+The exact confidence sequence for the accuracy gain missed a constant mean at some time in at most 3.8% of runs (2,000 events, 400 runs, three distributions including one where 3% of events bring a large gain). The asymptotic one did not hold up early on that last distribution: it missed in 41% of runs when read from event 30, because the rare large gains had not appeared yet and the interval was far too narrow. The referee now trusts it only when the gains pass Cochran's rule (at least 100 events and n ≥ 25 × skewness²); otherwise it says "undecided" and how many events it needs. On a single final look, with big gains as rare as 1 in 300, the guarded interval never missed more than 0.35% of the time, against up to 76% unguarded.
+
+The tamper fuzzer makes 400 random single edits to a certificate of 80 matches settled in rounds, each round anchored:
+
+- **A forger who edits and does not rehash** was caught every time, for every kind of edit.
+- **A careful forger who rebuilds every hash, anchors included**, checked from the file alone, was caught on forecasts, nonces, odds, commit times and deletions. Changing a result passed (46 of 46). Moving a kick-off time, swapping two records or duplicating one mostly passed too, but without changing the evidence. The file alone cannot know the real results.
+- **The same careful forger, checked against the anchor heads that were really published** (`--published`), was caught on every edit that changed the evidence. The single edit that passed deleted a record after the last anchor and left the evidence unchanged.
+
+So publish the anchor heads somewhere you do not control (a tweet, a git tag, an email to a third party) and verify with `--published`; results can also be checked against any public results archive.
+
 ## How it works
 
 **Information: a test martingale against the market.** For event t with outcomes k, the model gives p_t, the market gives fair probabilities q_t (decimal odds with the margin removed). Fix a bettor who believes r_t = λ p_t + (1 − λ) q_t. Under the null "outcomes follow q_t", the product E_t(λ) = Π_s r_s(y_s) / q_s(y_s) is a nonnegative martingale with mean 1, *whatever the model does between events*, because each p_s is fixed before y_s is drawn. Mixing over a grid of λ with a uniform prior (a universal portfolio) keeps the martingale property and adapts to how much of the model to trust; the posterior mean of λ is reported. Ville's inequality gives P(sup_t E_t ≥ 1/α) ≤ α, so the test can be checked after every event and stopped at any time, and `anytime_p = 1 / max_t E_t` is a valid p-value at any stopping time.
@@ -275,7 +298,7 @@ The pieces are established statistics, cited above. Closely related work: Choe a
 - Validity assumes each forecast is fixed before its outcome and that, under the null, outcomes follow the market's fair price given the past. Within-matchday dependence between events is not modelled; the information test treats events as sequential in kick-off order.
 - The margin-robust null covers the de-vig families you give it (power, Shin, or both), with one member for the whole record or, with `max_changes=C`, a member that may switch up to C times. A bias that drifts more often than that, or depends on the match in a way none of the families describes, is outside the null, and the test could then reject because of the bookmaker, not the model. Each allowed switch costs power (section 2b).
 - The profit test uses the quoted odds and ignores limits, stake caps, account restrictions and odds moving after the forecast. Real profit is harder than this test.
-- The exact confidence sequence for the accuracy gain is valid for any distribution but wide; the asymptotic one is tight but only valid as n grows.
+- The exact confidence sequence for the accuracy gain is valid for any distribution but wide; the asymptotic one is tight but only valid as n grows. With rare large gains it can be far too narrow early (section 6), so the referee calls accuracy from it only when the gains pass Cochran's rule (`gain_asymptotic_cs_trusted`).
 - Odds supplied at settlement are written after the result. Lock the price in with `commit(..., odds=...)` (or the `odds_<k>` columns in a commit CSV) so it is hashed before the event, and verify with `--require-committed-prices`; otherwise check the odds against an outside archive.
 - The exact confidence sequence covers a gain that stays the same over time. If the advantage drifts, the interval is the last one consistent with a constant gain and `gain_cs_no_constant_mean` is set; use the information e-process or the change detector for a changing edge.
 - A certificate proves the forecasts were fixed relative to its anchors. It cannot prove the producer did not run several ledgers and publish only the best one: register the ledger's first hash publicly before starting, or divide the e-value by the number of ledgers.

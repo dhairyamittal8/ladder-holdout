@@ -618,6 +618,9 @@ def betting_cs_batch(x, alpha: float = 0.05, lo: float = -1.0, hi: float = 1.0, 
 # ---------------------------------------------------------------- asymptotic confidence sequence
 
 
+CLT_MIN_N = 100
+
+
 def asymptotic_cs(x, alpha: float = 0.05, t_opt: int | None = None) -> dict:
     """Asymptotic confidence sequence for a mean (Waudby-Smith, Arnold, Wu, Wang and Ramdas, Ann. Statist. 2024).
 
@@ -626,7 +629,10 @@ def asymptotic_cs(x, alpha: float = 0.05, t_opt: int | None = None) -> dict:
     to the variance and is much tighter than a bounded betting CS when observations are concentrated, at the price
     of being valid only asymptotically (the coverage error vanishes as t grows, uniformly over time).
     rho is tuned so the width is smallest at t_opt (default: the final sample size).
-    Returns the path of lower and upper bounds and the final interval.
+    Returns the path of lower and upper bounds, the final interval and "clt_ok", a check that the sample is big
+    enough for the normal approximation to be trusted: at least CLT_MIN_N observations, some spread, and Cochran's
+    rule n >= 25 * skewness^2. Without it, rare large values that have not shown up yet make the interval far too
+    narrow (see experiments/validity_audit.py); with it, the miss rate stayed under alpha in every case we tried.
     """
     x = np.asarray(x, dtype=float)
     n = len(x)
@@ -640,4 +646,8 @@ def asymptotic_cs(x, alpha: float = 0.05, t_opt: int | None = None) -> dict:
     rho2 = (la + math.log(la + 1.0)) / tt
     half = np.sqrt(var) * np.sqrt(2.0 * (t * rho2 + 1.0) / (t**2 * rho2) * np.log(np.sqrt(t * rho2 + 1.0) / alpha))
     lo, hi = mean - half, mean + half
-    return {"lo": lo, "hi": hi, "interval": (float(lo[-1]), float(hi[-1])), "mean": float(mean[-1]), "rho2": rho2}
+    sd = float(np.std(x))
+    skew = float(np.mean(((x - x.mean()) / sd) ** 3)) if sd > 1e-9 * max(1e-12, float(np.max(np.abs(x)))) else float("nan")
+    clt_ok = bool(n >= CLT_MIN_N and math.isfinite(skew) and n >= 25.0 * skew * skew)
+    return {"lo": lo, "hi": hi, "interval": (float(lo[-1]), float(hi[-1])), "mean": float(mean[-1]), "rho2": rho2,
+            "skewness": skew, "clt_ok": clt_ok}

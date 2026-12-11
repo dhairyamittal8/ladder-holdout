@@ -127,7 +127,7 @@ With `horizon=n` the threshold is c = n / α, so the probability of any false al
 ## 10. What is not claimed
 
 - The guarantees are about the null hypotheses written above, given the forecasts and odds as recorded. They say nothing about whether a certified edge will persist, or about other markets.
-- Asymptotic confidence sequences are labelled as such; their coverage holds only as the sample grows.
+- Asymptotic confidence sequences are labelled as such; their coverage holds only as the sample grows. The referee uses one to call accuracy only when the gains pass Cochran's rule, n >= max(100, 25 g1^2) with g1 the sample skewness. That is a heuristic for when the normal approximation is close, not a proof; `experiments/validity_audit.py` measures it (no miss above 0.35% when it trusted the interval, against up to 76% unguarded).
 - Fixed-sample tests in the batch tools (Diebold-Mariano, SPA, bootstrap) are reported for comparison and are not anytime-valid.
 - The FDR statements are in expectation; a single run can contain a false certification with small probability.
 
