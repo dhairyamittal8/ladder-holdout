@@ -519,6 +519,50 @@ class BettingCS:
         return self._t
 
 
+def betting_cs_batch(x, alpha: float = 0.05, lo: float = -1.0, hi: float = 1.0, grid: int = 2000, c: float = 0.5) -> np.ndarray:
+    """BettingCS run on G sequences at once: x is (G, n) in [lo, hi]. Returns the final (G, 2) intervals.
+
+    Identical construction to BettingCS (predictable plug-in bet, running intersection, endpoints rounded outward),
+    vectorised over rows; a coarser default grid only makes each interval slightly wider, never narrower.
+    """
+    x = np.atleast_2d(np.asarray(x, dtype=float))
+    z = (x - lo) / (hi - lo)
+    if z.min() < -1e-12 or z.max() > 1 + 1e-12:
+        raise ValueError("observation outside [lo, hi]")
+    z = np.clip(z, 0.0, 1.0)
+    g_rows, n = z.shape
+    m = np.linspace(0.0, 1.0, grid + 2)[1:-1]
+    lkp = np.zeros((g_rows, grid))
+    lkm = np.zeros((g_rows, grid))
+    s = np.zeros(g_rows)
+    mu = np.full(g_rows, 0.5)
+    ss = np.full(g_rows, 0.25)
+    lcur, ucur = np.zeros(g_rows), np.ones(g_rows)
+    thr = math.log(1.0 / alpha)
+    cap_p, cap_m = c / m, c / (1.0 - m)
+    for t in range(1, n + 1):
+        zt = z[:, t - 1]
+        lam = np.sqrt(2.0 * math.log(2.0 / alpha) / ((ss / t) * t * math.log(t + 1.0)))
+        lp = np.minimum(lam[:, None], cap_p[None, :])
+        lm = np.minimum(lam[:, None], cap_m[None, :])
+        d = zt[:, None] - m[None, :]
+        lkp += np.log1p(lp * d)
+        lkm += np.log1p(-lm * d)
+        inside = (np.logaddexp(lkp, lkm) + math.log(0.5)) < thr
+        any_in = inside.any(axis=1)
+        i0 = np.where(any_in, inside.argmax(axis=1), 0)
+        i1 = np.where(any_in, grid - 1 - inside[:, ::-1].argmax(axis=1), grid - 1)
+        lnew = np.where(i0 > 0, m[np.maximum(i0 - 1, 0)], 0.0)
+        unew = np.where(i1 < grid - 1, m[np.minimum(i1 + 1, grid - 1)], 1.0)
+        lcur = np.where(any_in, np.maximum(lcur, lnew), lcur)
+        ucur = np.where(any_in, np.minimum(ucur, unew), ucur)
+        s += zt
+        mu = (0.5 + s) / (t + 1)
+        ss += (zt - mu) ** 2
+    span = hi - lo
+    return np.stack([lo + span * lcur, lo + span * ucur], axis=1)
+
+
 # ---------------------------------------------------------------- asymptotic confidence sequence
 
 

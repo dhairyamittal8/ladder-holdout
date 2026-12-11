@@ -21,7 +21,7 @@ import math
 import numpy as np
 
 from .calibration import corp_decomposition, one_vs_rest
-from .eprocess import BettingCS, KellyWealthEProcess, MarketEProcess, NullFamily, asymptotic_cs, devig
+from .eprocess import BettingCS, KellyWealthEProcess, MarketEProcess, NullFamily, asymptotic_cs, betting_cs_batch, devig
 from .inference import diebold_mariano
 from .ledger import scaled_gain
 
@@ -97,6 +97,25 @@ def referee(model, outcomes, odds=None, market_probs=None, alpha: float = 0.05, 
         "dm_note": "fixed-sample test: valid only if n was fixed in advance and looked at once",
     }
 
+    if o is not None and len(fam.params) > 1:
+        # Accuracy against every de-vig member at once (intersection-union test): "the model beats every member"
+        # is false only if some fixed member is at least as good, and that member's own (1 - alpha) lower bound is
+        # then <= 0 with probability >= 1 - alpha. So the smallest lower bound needs no multiplicity correction.
+        qf = fam.probs(o)  # (G, n, K)
+        ll_f = -np.log(np.clip(qf[:, np.arange(n), y], clip_p, 1.0))  # (G, n)
+        g = ll_f - ll_model[None, :]
+        exact = betting_cs_batch(g / m, alpha=alpha) * m
+        alow = np.array([asymptotic_cs(row, alpha=alpha)["interval"][0] for row in g])
+        hard = int(np.argmin(g.mean(axis=1)))
+        out["accuracy"]["vs_every_devig"] = {
+            "members": len(fam.params),
+            "smallest_gain": float(g.mean(axis=1).min()),
+            "hardest_member": fam.members()[hard],
+            "lower_exact": float(exact[:, 0].min()),
+            "lower_asymptotic": float(alow.min()),
+            "note": "intersection-union: lower bounds hold for 'model beats every de-vig member' with no multiplicity cost",
+        }
+
     def corp(probs):
         parts = [corp_decomposition(xi, yi, "brier") for xi, yi in one_vs_rest(probs, y)]
         return {"score": sum(d.score for d in parts), "miscalibration": sum(d.mcb for d in parts),
@@ -119,6 +138,7 @@ def _verdict(r: dict) -> str:
                      + f" (anytime p {prof['anytime_p']:.3g} at the real odds, margin included)")
     lo, hi = acc["gain_cs_log_loss"]
     alo, ahi = acc["gain_asymptotic_cs_log_loss"]
+    fam = acc.get("vs_every_devig")
     if lo > 0:
         word = "accuracy: model better"
     elif hi < 0:
@@ -129,6 +149,14 @@ def _verdict(r: dict) -> str:
         word = "accuracy: market better (asymptotic CS only)"
     else:
         word = "accuracy: undecided"
+    if fam is not None and word.startswith("accuracy: model better"):
+        key = "lower_exact" if lo > 0 else "lower_asymptotic"
+        if fam[key] <= 0:
+            word = (f"accuracy: better than proportional de-vig only, not shown against every margin removal"
+                    f" (hardest member {fam['hardest_member']})")
     lines.append(f"{word} (log-loss gain {acc['gain_log_loss']:+.5f}; {100 * (1 - a):.0f}% anytime CS exact [{lo:+.4f}, {hi:+.4f}],"
                  f" asymptotic [{alo:+.4f}, {ahi:+.4f}])")
+    if fam is not None:
+        lines.append(f"  against every one of {fam['members']} de-vig members: lower bound exact {fam['lower_exact']:+.4f},"
+                     f" asymptotic {fam['lower_asymptotic']:+.4f}")
     return "\n".join(lines)

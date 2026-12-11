@@ -79,3 +79,25 @@ def test_referee_robust_null_with_drift_runs_and_reports_it():
     r0 = referee(noisy_forecast(lg.true_probs, 0.06, seed=7), y, odds=odds, null="power")
     # a wider null can only lower the evidence
     assert info["max_log_e"] <= r0["information"]["max_log_e"] + 1e-9
+
+
+def test_accuracy_against_every_devig_member_is_no_looser_than_proportional_and_guards_the_verdict():
+    from ladder_holdout.referee import _verdict
+    from ladder_holdout.simulate import draw_outcomes
+
+    lg = simulate_league(20, 1, seed=8)
+    odds, fair = market_odds(lg.true_probs, noise_sd=0.12, margin=0.05, longshot_theta=1.2, seed=9)
+    y = draw_outcomes(fair, seed=10)
+    r = referee(fair, y, odds=odds, null="power")
+    fam = r["accuracy"]["vs_every_devig"]
+    assert fam["members"] == 41
+    # power theta = 1 is proportional de-vig, so the smallest lower bound cannot exceed the proportional one
+    assert fam["lower_exact"] <= r["accuracy"]["gain_cs_log_loss"][0] + 0.002
+    assert fam["lower_asymptotic"] <= r["accuracy"]["gain_asymptotic_cs_log_loss"][0] + 1e-12
+    # a model that only beats proportional de-vig is not called "more accurate"
+    r["accuracy"]["gain_asymptotic_cs_log_loss"] = [0.001, 0.01]
+    r["accuracy"]["gain_cs_log_loss"] = [-0.01, 0.02]
+    fam["lower_asymptotic"] = -0.002
+    assert "proportional de-vig only" in _verdict(r)
+    fam["lower_asymptotic"] = 0.0005
+    assert "accuracy: model better (asymptotic CS only)" in _verdict(r)
