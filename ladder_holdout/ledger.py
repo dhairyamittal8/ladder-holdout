@@ -299,7 +299,8 @@ class Verification:
 
 
 def verify_certificate(cert: dict, grace: timedelta = timedelta(days=3), require_anchors: bool = False,
-                       as_of: str | None = None, require_committed_prices: bool = False) -> Verification:
+                       as_of: str | None = None, require_committed_prices: bool = False,
+                       published_heads=None) -> Verification:
     """Recompute a proof-of-edge certificate from its entries alone.
 
     Checks: hash chain; a single genesis; one commit per event, made before the event starts; every settlement
@@ -321,14 +322,18 @@ def verify_certificate(cert: dict, grace: timedelta = timedelta(days=3), require
     With require_anchors=True every settled commitment must be anchored. `recomputed["committed_prices"]` counts the
     settled events whose market price was locked in at commit time; with require_committed_prices=True every settled
     event must have one (otherwise the odds were written after the result and must be checked against an outside source).
+
+    `published_heads`: the heads you found at the anchors' stated places (git commits, posts, timestamping receipts).
+    When given, every anchor entry must name one of them, and only those anchors count. This closes the gap a careful
+    forger leaves after rebuilding every hash: the rebuilt anchors name heads that were never published.
     """
     try:
-        return _verify(cert, grace, require_anchors, as_of, require_committed_prices)
+        return _verify(cert, grace, require_anchors, as_of, require_committed_prices, published_heads)
     except (KeyError, TypeError, ValueError, IndexError, AttributeError, OverflowError) as exc:
         return Verification(False, [f"malformed certificate: {type(exc).__name__}: {exc}"], {})
 
 
-def _verify(cert, grace, require_anchors, as_of, require_committed_prices) -> Verification:
+def _verify(cert, grace, require_anchors, as_of, require_committed_prices, published_heads=None) -> Verification:
     if not isinstance(cert, dict):
         raise TypeError("certificate must be a JSON object")
     problems: list[str] = []
@@ -348,6 +353,7 @@ def _verify(cert, grace, require_anchors, as_of, require_committed_prices) -> Ve
         return Verification(False, problems + ["missing genesis entry"], {})
     g = entries[0]
     null = NullFamily.from_json(g["null"])
+    published = None if published_heads is None else {str(h).strip().lower() for h in published_heads}
     commits: dict[str, dict] = {}
     settles: dict[str, dict] = {}
     anchors: list[dict] = []
@@ -393,7 +399,10 @@ def _verify(cert, grace, require_anchors, as_of, require_committed_prices) -> Ve
         elif kind == "anchor":
             if e.get("anchored_head") != e.get("prev"):
                 problems.append(f"anchor at entry {e.get('i')}: anchored head is not the chain head at that point")
-            anchors.append(e)
+            elif published is not None and e["anchored_head"] not in published:
+                problems.append(f"anchor at entry {e.get('i')}: head {str(e['anchored_head'])[:16]}... was not published")
+            else:
+                anchors.append(e)
         else:
             problems.append(f"unknown entry kind {kind!r}")
     refs = [_ts(cert["issued_at"])] if cert.get("issued_at") else []
@@ -435,6 +444,7 @@ def _verify(cert, grace, require_anchors, as_of, require_committed_prices) -> Ve
     unanchored = [eid for eid in settles if not anchored(commits[eid])]
     rec["anchored_commits"] = len(settles) - len(unanchored)
     rec["anchors"] = [{"head": a["anchored_head"], "where": a["where"], "at": a["at"]} for a in anchors]
+    rec["anchors_checked_against_published"] = published is not None
     if require_anchors and unanchored:
         problems.append(f"{len(unanchored)} settled commitment(s) not anchored before their event started, e.g. {unanchored[:3]}")
     if require_committed_prices and rec["committed_prices"] < len(settles):

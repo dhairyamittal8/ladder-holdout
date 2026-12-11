@@ -67,7 +67,7 @@ def test_cli_referee_and_verify(tmp_path, world, capsys):
 
 
 def test_referee_robust_null_with_drift_runs_and_reports_it():
-    from ladder_holdout.simulate import market_odds, noisy_forecast, simulate_league, draw_outcomes
+    from ladder_holdout.simulate import draw_outcomes, market_odds, noisy_forecast, simulate_league
 
     lg = simulate_league(20, 1, seed=4)
     odds, fair = market_odds(lg.true_probs, noise_sd=0.12, seed=5)

@@ -283,7 +283,38 @@ def edge_onset() -> None:
     plt.close(fig)
 
 
+def report_chart() -> None:
+    """The evidence chart of `ladder-holdout report` on the demo CSV, rendered to PNG (needs the optional cairosvg)."""
+    import re
+    import subprocess
+
+    try:
+        import cairosvg
+    except ImportError:
+        print("report_chart: pip install cairosvg to render this figure; skipped")
+        return
+    from ladder_holdout.cli import _load_referee
+    from ladder_holdout.report import html_report
+
+    root = Path(__file__).resolve().parents[1]
+    csv_path = root / "examples" / "out" / "demo_forecasts.csv"
+    if not csv_path.exists():
+        subprocess.run([sys.executable, str(root / "examples" / "make_demo_csv.py")], check=True)
+    p, y, mk = _load_referee(str(csv_path))
+    page = html_report(p, y, title="demo", **mk)
+    svg = re.search(r'<svg id="lh-svg".*?</svg>', page, re.S).group(0)
+    light = {"--border": "#e4e4e0", "--text-secondary": "#666666", "--text-primary": "#191919",
+             "--series-1": "#257de0", "--series-2": "#f47230"}
+    for k, v in light.items():
+        svg = svg.replace(f"var({k})", v)
+    svg = svg.replace('<svg id="lh-svg"', '<svg xmlns="http://www.w3.org/2000/svg" style="background:#fff;font-family:sans-serif"')
+    svg = svg.replace('width="100%"', 'width="900" height="300"').replace("<text ", '<text fill="#666666" font-size="12" ')
+    cairosvg.svg2png(bytestring=svg.encode(), write_to=str(FIG / "report_chart.png"), output_width=1350)
+    print("wrote figures/report_chart.png")
+
+
 if __name__ == "__main__":
+    report_chart()
     edge_onset()
     leaderboard()
     peeking()

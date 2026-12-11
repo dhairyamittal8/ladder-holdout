@@ -26,8 +26,8 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from ladder_holdout.edgemap import default_segments, edge_map  # noqa: E402
 from ladder_holdout._special import norm_sf  # noqa: E402
+from ladder_holdout.edgemap import default_segments, edge_map  # noqa: E402
 from ladder_holdout.eprocess import devig  # noqa: E402
 from ladder_holdout.simulate import draw_outcomes, noisy_forecast, simulate_league  # noqa: E402
 

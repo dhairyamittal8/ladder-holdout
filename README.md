@@ -2,7 +2,7 @@
 
 **A referee for "my model beats the market" claims that cannot be fooled by peeking, by trying many models, by choosing how to strip the bookmaker's margin, or by quietly deleting the losses.**
 
-Version 0.4 adds an anytime-valid, tamper-evident proof-of-edge system on top of the original Ladder holdout oracle (still here, described in the second half). Everything is numpy-only, free, and tested (152 tests, CI on Python 3.10 and 3.12). Every validity claim is proved in [THEORY.md](THEORY.md).
+Version 0.4 adds an anytime-valid, tamper-evident proof-of-edge system on top of the original Ladder holdout oracle (still here, described in the second half). Everything is numpy-only, free, and tested (156 tests, CI on Python 3.10 and 3.12). Every validity claim is proved in [THEORY.md](THEORY.md).
 
 ## In plain English
 
@@ -28,7 +28,7 @@ It does not find edges and it is not betting advice. Its job is to tell you chea
 
 ```bash
 pip install -e ".[dev]"
-pytest -q                                          # 152 tests
+pytest -q                                          # 156 tests
 python examples/tour.py                            # the v0.4 API in one page: referee, leaderboard, edge map, detector
 python examples/proof_of_edge.py                   # lock forecasts and odds, settle, certify, then try 5 ways to cheat
 ladder-holdout verify examples/out/certificate.json --require-anchors
@@ -39,7 +39,14 @@ python examples/make_leaderboard_csv.py            # twelve models joining at di
 ladder-holdout leaderboard examples/out/leaderboard.csv --max-models 12             # certify with FDR control
 ladder-holdout edgemap examples/out/demo_forecasts.csv                             # where is the edge? (16 segments, FDR control)
 ladder-holdout detect examples/out/demo_forecasts.csv                              # when did an edge start? (change detector)
+ladder-holdout report examples/out/demo_forecasts.csv --out report.html           # all of it on one page anyone can read
 ```
+
+`ladder-holdout report` writes a single HTML file with no outside assets: three plain-language answers, the evidence over time (hover for the value after any event), the edge map, the late-edge check and every number in a table. It follows the reader's light or dark setting and records a SHA-256 fingerprint of the input file, so a reader can tell which data it describes.
+
+![The report's evidence chart for the demo](figures/report_chart.png)
+
+*Simulated demo (2,280 matches). The dashed line is the bar for a yes, e = 20. The information evidence crosses it near match 600 and ends near 300; the profit evidence never reaches it, because the edge is not yet worth the 5% margin. On the page itself a legend names the dashed line and hovering shows the value after any match.*
 
 Your own CSV has one row per event, in time order: `outcome` (0, 1, 2, ...), `model_<k>` for each outcome and either `odds_<k>` (decimal odds, margin included) or `market_<k>` (fair prices, for example an exchange or prediction-market mid); optionally `period` (for example the season). For example `period,outcome,model_h,model_d,model_a,odds_h,odds_d,odds_a`. The demo is 2,280 simulated matches, a model with a third of the bookmaker's noise against a 5% margin:
 
@@ -56,7 +63,7 @@ The model knows something the market does not, but over six seasons that has not
 information: YES (anytime p 0.0375, max e 26.7, model weight 0.84, null union with up to 3 switches)
 ```
 
-From Python: `from ladder_holdout import referee, PrecommitLedger, verify_certificate, MarketEProcess, Leaderboard, e_bh, edge_map, EdgeOnsetDetector`.
+From Python: `from ladder_holdout import referee, PrecommitLedger, verify_certificate, MarketEProcess, Leaderboard, e_bh, edge_map, EdgeOnsetDetector, html_report`.
 
 **Keeping a real ledger.** The ledger lives in two files: a public chain you can publish at any time and a private secrets file holding forecasts that are not revealed yet.
 
@@ -227,7 +234,7 @@ Cheat 5: after the results, score the model against a softer market price, then 
   INVALID certificate: problem: event m0000: settled at a different price from the one locked in at commit time
 ```
 
-The odds are locked in with each forecast (`commit(..., odds=...)`), so cheat 5 fails at the commitment; a ledger that writes odds only at settlement is flagged by `--require-committed-prices`. Cheat 2 is caught here because the cheater kept the old anchor records. A careful cheater would rewrite those too, and then only checking the published anchors catches it: `ladder-holdout verify` lists every anchor head with where and when it was published, and `--require-anchors` fails any forecast not anchored before its event. That is the honest boundary of what a self-produced file can prove.
+The odds are locked in with each forecast (`commit(..., odds=...)`), so cheat 5 fails at the commitment; a ledger that writes odds only at settlement is flagged by `--require-committed-prices`. Cheat 2 is caught here because the cheater kept the old anchor records. A careful cheater would rewrite those too, and then only the published anchors catch it: `ladder-holdout verify` lists every anchor head with where and when it was published, `--published heads.txt` takes the heads you actually found there and fails any anchor that names a head never published, and `--require-anchors` fails any forecast not anchored before its event. That is the honest boundary of what a self-produced file can prove.
 
 ![Evidence paths](figures/evidence_paths.png)
 

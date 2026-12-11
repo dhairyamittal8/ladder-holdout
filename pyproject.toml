@@ -16,7 +16,7 @@ dependencies = ["numpy>=1.24"]
 ladder-holdout = "ladder_holdout.cli:main"
 
 [project.optional-dependencies]
-dev = ["pytest>=7", "scipy>=1.10"]
+dev = ["pytest>=7", "scipy>=1.10", "ruff>=0.5"]
 data = ["pandas>=2.0"]
 
 [tool.setuptools.packages.find]
@@ -24,3 +24,11 @@ include = ["ladder_holdout*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 130
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B", "I"]
+ignore = ["E501", "E702", "E741", "B905"]  # long formulas, compact one-liners and short maths names are deliberate

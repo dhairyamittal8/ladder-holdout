@@ -11,6 +11,7 @@
     ladder-holdout leaderboard many_models.csv [--max-models 50]       # many models at once, FDR-controlled
     ladder-holdout edgemap forecasts.csv                               # where is the edge? segments, FDR-controlled
     ladder-holdout detect forecasts.csv [--horizon 5000]               # when did an edge start? change detection
+    ladder-holdout report forecasts.csv --out report.html              # all of the above on one self-contained page
 
 leaderboard CSV: like the referee CSV, but with one block of columns per model, named m.<model>.<k> (for example
 m.elo.h,m.elo.d,m.elo.a). Leave a model's cells empty for events before it was submitted (or that it sat out).
@@ -176,7 +177,7 @@ def run_detect(path: str, null: str = "point", alpha: float = 0.05, horizon: int
 
 
 def run_verify(path: str, require_anchors: bool = False, as_of: str | None = "now",
-               require_committed_prices: bool = False) -> tuple[bool, str]:
+               require_committed_prices: bool = False, published: str | None = None) -> tuple[bool, str]:
     from datetime import datetime, timezone
 
     from .ledger import verify_certificate
@@ -186,8 +187,11 @@ def run_verify(path: str, require_anchors: bool = False, as_of: str | None = "no
         cert = json.load(open(path))
     except json.JSONDecodeError as exc:
         return False, f"INVALID certificate: not valid JSON ({exc})"
+    heads = None
+    if published:
+        heads = [w for w in open(published).read().split() if len(w) == 64]
     v = verify_certificate(cert, require_anchors=require_anchors, as_of=as_of,
-                           require_committed_prices=require_committed_prices)
+                           require_committed_prices=require_committed_prices, published_heads=heads)
     lines = [v.text()]
     if v.recomputed:
         lines.append(f"  checked as of {v.recomputed['checked_as_of']}; anchored commitments: "
@@ -297,6 +301,7 @@ def main(argv=None) -> int:
     vf.add_argument("--require-anchors", action="store_true", help="fail unless every commitment was anchored before its event")
     vf.add_argument("--require-committed-prices", action="store_true",
                     help="fail unless every settled event's odds were locked in at commit time")
+    vf.add_argument("--published", help="text file of heads you found at the anchors' places (any 64-hex words)")
     vf.add_argument("--as-of", default="now",
                     help="clock for the 'finished but never settled' check (ISO time, or 'now'; default now)")
     lg = sub.add_parser("ledger", help="keep a proof-of-edge ledger on disk: init, commit, settle, anchor, status, certify")
@@ -336,7 +341,24 @@ def main(argv=None) -> int:
     dt.add_argument("--null", choices=["point", "power", "shin", "robust"], default="point")
     dt.add_argument("--alpha", type=float, default=0.05)
     dt.add_argument("--window", type=int, help="keep only the last N restarts")
+    rp = sub.add_parser("report", help="one self-contained HTML page: referee, edge map and late-edge detector")
+    rp.add_argument("csv", help="same format as for referee")
+    rp.add_argument("--out", default="report.html")
+    rp.add_argument("--title", default=None)
+    rp.add_argument("--null", choices=["point", "power", "shin", "robust"], default="robust")
+    rp.add_argument("--max-changes", type=int, default=0)
+    rp.add_argument("--alpha", type=float, default=0.05)
     a = ap.parse_args(argv)
+    if a.cmd == "report":
+        from pathlib import Path
+
+        from .report import html_report
+        p, y, market = _load_referee(a.csv)
+        page = html_report(p, y, title=a.title or f"{Path(a.csv).name}: model vs market", alpha=a.alpha, null=a.null,
+                           max_changes=a.max_changes, source_bytes=Path(a.csv).read_bytes(), **market)
+        Path(a.out).write_text(page, encoding="utf-8")
+        print(f"report written to {a.out} ({len(y)} events). Open it in any browser; it needs no internet.")
+        return 0
     if a.cmd == "detect":
         r = run_detect(a.csv, a.null, a.alpha, a.horizon, a.window)
         print(f"{r['events']} events, {r['guarantee']}. Research output only, not advice.")
@@ -383,7 +405,7 @@ def main(argv=None) -> int:
             print(f"full result written to {a.json}")
         return 0
     if a.cmd == "verify":
-        ok, text = run_verify(a.certificate, a.require_anchors, a.as_of, a.require_committed_prices)
+        ok, text = run_verify(a.certificate, a.require_anchors, a.as_of, a.require_committed_prices, a.published)
         print(text)
         return 0 if ok else 1
     r = run_gate(a.csv, a.kind, a.step)

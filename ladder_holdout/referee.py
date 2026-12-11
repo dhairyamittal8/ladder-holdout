@@ -31,7 +31,7 @@ def _log_loss(p: np.ndarray, y: np.ndarray, clip: float) -> np.ndarray:
 
 
 def referee(model, outcomes, odds=None, market_probs=None, alpha: float = 0.05, clip_p: float = 0.01,
-            null: str = "power", max_changes: int = 0, periods=None) -> dict:
+            null: str = "power", max_changes: int = 0, periods=None, paths: bool = False) -> dict:
     """Run the three-question referee on (n, K) model probabilities, outcomes in 0..K-1 and the market.
 
     Rows must be in time order and the model's row t must have been fixed before outcome t was known.
@@ -42,6 +42,7 @@ def referee(model, outcomes, odds=None, market_probs=None, alpha: float = 0.05, 
     times over the record (a drifting favourite-longshot bias); 0 means one member for the whole record.
     `periods` (one label per row, for example the season) allows those switches only where the label changes,
     which costs much less power than allowing them anywhere. Labels must come from the calendar, not the results.
+    `paths=True` adds out["paths"]: the log e-value after every event for the information and profit tests.
     """
     p = np.asarray(model, dtype=float)
     y = np.asarray(outcomes, dtype=int)
@@ -129,6 +130,8 @@ def referee(model, outcomes, odds=None, market_probs=None, alpha: float = 0.05, 
                 "discrimination": sum(d.dsc for d in parts), "uncertainty": sum(d.unc for d in parts)}
 
     out["reliability_brier"] = {"model": corp(p), "market": corp(q)}
+    if paths:
+        out["paths"] = {"information": list(ep.path), "profit": list(kw.path) if o is not None else None}
     out["verdict"] = _verdict(out)
     return out
 

@@ -1,12 +1,5 @@
-from .paired_gate import GateResult, PairedGate
-from .ladder import (
-    LadderHoldout,
-    commit,
-    default_step,
-    ladder_error_bound,
-    verify_commitment,
-    verify_log,
-)
+from .detect import EdgeOnsetDetector
+from .edgemap import edge_map
 from .eprocess import (
     BettingCS,
     KellyWealthEProcess,
@@ -17,11 +10,19 @@ from .eprocess import (
     devig,
     kelly_fractions,
 )
+from .ladder import (
+    LadderHoldout,
+    commit,
+    default_step,
+    ladder_error_bound,
+    verify_commitment,
+    verify_log,
+)
 from .ledger import PrecommitLedger, verify_certificate
-from .detect import EdgeOnsetDetector
-from .edgemap import edge_map
 from .multiple import Leaderboard, OnlineEFDR, e_bh
+from .paired_gate import GateResult, PairedGate
 from .referee import referee
+from .report import html_report
 
 __version__ = "0.4.0"
 
@@ -45,6 +46,7 @@ __all__ = [
     "OnlineEFDR",
     "e_bh",
     "edge_map",
+    "html_report",
     "EdgeOnsetDetector",
     "kelly_fractions",
     "PrecommitLedger",

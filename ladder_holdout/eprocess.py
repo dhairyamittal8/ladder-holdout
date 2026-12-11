@@ -87,7 +87,7 @@ def shin_z(odds, tol: float = 1e-12) -> np.ndarray:
     for i, row in enumerate(pi):
         s = row.sum()
         lo, hi = 0.0, 0.999
-        f = lambda z: ((np.sqrt(z * z + 4 * (1 - z) * row * row / s) - z) / (2 * (1 - z))).sum() - 1.0  # noqa: E731
+        f = lambda z: ((np.sqrt(z * z + 4 * (1 - z) * row * row / s) - z) / (2 * (1 - z))).sum() - 1.0  # noqa: E731, B023 (used at once, inside the loop)
         if f(lo) <= 0:
             out[i] = 0.0
             continue

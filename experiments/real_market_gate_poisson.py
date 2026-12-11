@@ -19,7 +19,14 @@ root = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(root))
 sys.path.insert(0, str(root / "experiments"))
 import real_market_gate as g  # noqa: E402
-from ladder_holdout.adapters import holdout_commitment, max_log_loss, outcome_log_loss, scaled_paired_diffs, scaled_step  # noqa: E402
+
+from ladder_holdout.adapters import (  # noqa: E402
+    holdout_commitment,
+    max_log_loss,
+    outcome_log_loss,
+    scaled_paired_diffs,
+    scaled_step,
+)
 from ladder_holdout.audit import audit  # noqa: E402
 from ladder_holdout.football_data import devig, load  # noqa: E402
 from ladder_holdout.paired_gate import PairedGate  # noqa: E402

@@ -213,3 +213,35 @@ def test_cli_locks_odds_at_commit_and_verifier_can_require_it(tmp_path, capsys):
     assert main(["ledger", "certify", led, "--out", cert]) == 0
     assert main(["verify", cert, "--require-committed-prices"]) == 0
     assert "prices locked in before the event: 2" in capsys.readouterr().out
+
+
+def test_published_heads_catch_a_careful_forger(tmp_path):
+    from ladder_holdout.cli import main
+
+    led = PrecommitLedger(null=NullFamily.point())
+    led.commit("a", [0.6, 0.4], starts_at=iso(T0 + timedelta(hours=2)), committed_at=iso(T0), market_probs=[0.5, 0.5])
+    real = led.anchor()
+    led.note_anchor("git", at=iso(T0 + timedelta(hours=1)))
+    led.settle("a", 0)
+    led.note_anchor("git", at=iso(T0 + timedelta(hours=5)))
+    real2 = led.entries[-1]["anchored_head"]
+    cert = led.certificate(issued_at=iso(T0 + timedelta(days=1)))
+    assert verify_certificate(cert, require_anchors=True, published_heads=[real, real2]).ok
+    bad = copy.deepcopy(cert)
+    next(e for e in bad["entries"] if e["kind"] == "settle")["outcome"] = 1
+    head = "0" * 64
+    for e in bad["entries"]:  # rebuild every hash and anchor
+        e["prev"] = head
+        if e["kind"] == "anchor":
+            e["anchored_head"] = head
+        body = {k: v for k, v in e.items() if k != "hash"}
+        e["hash"] = hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        head = e["hash"]
+    bad["head"] = head
+    assert verify_certificate(bad, require_anchors=True).ok  # internally consistent
+    v = verify_certificate(bad, require_anchors=True, published_heads=[real, real2])
+    assert not v.ok and any("not published" in p for p in v.problems)
+    f, h = tmp_path / "bad.json", tmp_path / "heads.txt"
+    f.write_text(json.dumps(bad))
+    h.write_text(f"commit 1: {real}\ncommit 2: {real2}\n")
+    assert main(["verify", str(f), "--published", str(h)]) == 1

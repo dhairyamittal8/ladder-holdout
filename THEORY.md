@@ -104,6 +104,8 @@ The certificate check also recomputes the e-value in canonical order (kick-off t
 
 **The market price.** The information test is only as honest as the odds it is scored against. Odds written at settlement are written after the result, so a producer could pick a worse closing line from some other bookmaker to flatter the model. `commit(..., odds=...)` or `market_probs=...` puts the price into the hashed commit entry before the event; settlement must then use exactly that price, and the verifier rejects a settlement that states a different one. `recomputed["committed_prices"]` counts the events whose price was locked in this way, and `require_committed_prices=True` (`--require-committed-prices`) demands it for every event. Prices given only at settlement are a claim to check against an outside archive of closing odds.
 
+**Published heads.** A careful forger can edit an entry and rebuild every hash, anchors included, so the file is internally consistent. What it cannot do is change what was published at the anchors' places before the edit. `verify_certificate(..., published_heads=[...])` (`--published`) takes the heads the verifier found there; an anchor naming any other head is rejected, and only confirmed anchors count towards `require_anchors`. Any edit to an entry before a confirmed anchor changes that anchor's head, so it is caught. A producer who anchors after every round of settlements therefore leaves nothing editable but the final unanchored tail; `experiments/validity_audit.py` checks this by fuzzing.
+
 **Malformed input.** The verifier treats the certificate as hostile: any missing field, wrong type, out-of-range outcome or unparseable timestamp makes it INVALID with the reason, never a crash.
 
 ## 8. Where is the edge? (`edge_map`)
