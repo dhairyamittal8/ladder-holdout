@@ -171,6 +171,10 @@ class MarketEProcess:
     (use ledger.PrecommitLedger to make that verifiable). Market input is either decimal odds (then the null
     family is used) or already-fair probabilities such as an exchange mid price (point null).
 
+    reference    de-vig used for the market part of the bettor's belief: "multiplicative" (default), any devig()
+                 method, or "plugin" (the null's best-fitting member so far, which is predictable). On simulated
+                 leagues plugin and multiplicative had the same power, because the lambda mixture already adapts.
+
     e_value      current evidence against the null (1 = none; 20 = reject at alpha = 0.05)
     anytime_p    min(1, 1 / max e so far), a p-value valid at any stopping time
     lam_mean     posterior mean weight on the model inside the bettor's belief (0 = trust the market fully)
@@ -216,8 +220,11 @@ class MarketEProcess:
         if not 0 <= y < len(p):
             raise ValueError("outcome index out of range")
         if odds is not None:
-            q_ref = devig(odds, self.reference)
             q_null = self.null.probs(odds)
+            if self.reference == "plugin" and self.t > 0:
+                q_ref = q_null[int(np.argmax(self._V.max(axis=0)))]  # best-fitting member so far: predictable
+            else:
+                q_ref = devig(odds, "multiplicative" if self.reference == "plugin" else self.reference)
         else:
             q_ref = _check_probs(market_probs)
             q_null = q_ref[None, :]
@@ -244,32 +251,43 @@ class MarketEProcess:
         if p.ndim != 2 or len(y) != len(p) or y.min() < 0 or y.max() >= p.shape[1]:
             raise ValueError("need (n, K) model probabilities and n outcomes in range")
         n, idx = len(y), np.arange(len(y))
+        plugin = odds is not None and self.reference == "plugin"
         if odds is not None:
-            q_ref = devig(odds, self.reference)
+            q_ref = devig(odds, "multiplicative" if plugin else self.reference)
             q_null = self.null.probs(odds)  # (G, n, K)
         else:
             q_ref = _check_probs(market_probs)
             q_null = q_ref[None]
         if q_ref.shape != p.shape:
             raise ValueError("model and market must have the same shape")
-        r_y = self.lambdas[:, None] * p[idx, y][None, :] + (1.0 - self.lambdas)[:, None] * q_ref[idx, y][None, :]
-        with np.errstate(divide="ignore"):
-            num = self._lognum[:, None] + np.cumsum(np.log(r_y), axis=1)
         ll = np.log(np.maximum(q_null[:, idx, y], 1e-300))  # (G, n)
+        best_before = np.empty(n, dtype=int)  # the null's best member before each event (predictable)
         if self.max_changes == 0:
             den = self._V[0][:, None] + np.cumsum(ll, axis=1)
             den_max = den.max(axis=0)
+            best_before[0] = int(np.argmax(self._V[0]))
+            best_before[1:] = np.argmax(den[:, :-1], axis=0)
             self._V[0] = den[:, -1]
         else:
             den_max = np.empty(n)
             if periods is not None and len(periods) != n:
                 raise ValueError("periods must have one label per event")
             for i in range(n):
+                best_before[i] = int(np.argmax(self._V.max(axis=0)))
                 per = None if periods is None else periods[i]
                 can = per is None or self.t + i == 0 or per != self._last_period
                 self._last_period = per
                 self._step_den(ll[:, i], can)
                 den_max[i] = self._V.max()
+        q_ref_y = q_ref[idx, y]
+        if plugin:
+            use = np.ones(n, dtype=bool)
+            if self.t == 0:
+                use[0] = False  # nothing seen yet: start from proportional de-vig
+            q_ref_y = np.where(use, np.exp(ll[best_before, idx]), q_ref_y)
+        r_y = self.lambdas[:, None] * p[idx, y][None, :] + (1.0 - self.lambdas)[:, None] * q_ref_y[None, :]
+        with np.errstate(divide="ignore"):
+            num = self._lognum[:, None] + np.cumsum(np.log(r_y), axis=1)
         path = logsumexp(self._logw[:, None] + num, axis=0) - den_max
         self._lognum = num[:, -1].copy()
         self.t += n

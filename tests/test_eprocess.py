@@ -295,3 +295,20 @@ def test_switches_only_at_period_starts_match_brute_force_and_cost_less():
         assert np.allclose(path, pu)
         anywhere = MarketEProcess(null=fam, max_changes=c)
         assert (path >= anywhere.run(model, y, odds=odds) - 1e-12).all()
+
+
+def test_plugin_reference_is_predictable_and_run_matches_update():
+    from ladder_holdout.eprocess import MarketEProcess, NullFamily
+
+    odds, fair, model = _odds_rows(300, seed=17)
+    y = np.random.default_rng(2).integers(0, 3, 300)
+    for c in (0, 2):
+        a = MarketEProcess(null=NullFamily.power(), reference="plugin", max_changes=c)
+        pa = a.run(model, y, odds=odds)
+        b = MarketEProcess(null=NullFamily.power(), reference="plugin", max_changes=c)
+        pb = np.array([b.update(model[i], y[i], odds=odds[i]) for i in range(300)])
+        assert np.allclose(pa, pb)
+        # splitting a run in two gives the same path (state carries over)
+        s1 = MarketEProcess(null=NullFamily.power(), reference="plugin", max_changes=c)
+        s1.run(model[:120], y[:120], odds=odds[:120])
+        assert np.allclose(s1.run(model[120:], y[120:], odds=odds[120:]), pa)
