@@ -51,3 +51,15 @@ def test_report_cli(tmp_path, capsys):
 
     assert hashlib.sha256(f.read_bytes()).hexdigest() in page
     assert np.isfinite(len(page))
+
+
+def test_report_reliability_table_matches_the_data():
+    p, y, odds = _data(seed=7)
+    page = html_report(p, y, odds=odds, labels=["home", "draw", "away"])
+    assert "What it said, and what happened" in page and "calibration: max e" in page
+    row = re.search(r"<td>all forecasts for draw</td><td class=n>([\d,]+)</td><td class=n>([\d.]+)%</td>"
+                    r"<td class=n>([\d.]+)%</td>", page)
+    pn = p / p.sum(axis=1, keepdims=True)
+    assert int(row.group(1).replace(",", "")) == len(y)
+    assert abs(float(row.group(2)) - 100 * pn[:, 1].mean()) < 0.051
+    assert abs(float(row.group(3)) - 100 * (y == 1).mean()) < 0.051

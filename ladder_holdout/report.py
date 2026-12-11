@@ -177,7 +177,10 @@ def html_report(model, outcomes, odds=None, market_probs=None, *, title: str = "
                            "Not shown", f"Best evidence e = {_fmt_e(prof['max_log_e'])} (anytime p = {prof['anytime_p']:.3g}) "
                            "for a Kelly bettor at the quoted prices."))
     acc_detail = (f"Average log-loss gain {acc['gain_log_loss']:+.4f} per event. {100 * (1 - alpha):.0f}% interval, valid at "
-                  f"every moment: [{lo:+.4f}, {hi:+.4f}]; large-sample: [{alo:+.4f}, {ahi:+.4f}].")
+                  f"every moment: [{lo:+.4f}, {hi:+.4f}]; large-sample: [{alo:+.4f}, {ahi:+.4f}]"
+                  + ("" if acc.get("gain_asymptotic_cs_trusted", True) else
+                     " (not trusted yet: the gains are too lopsided or too few for the large-sample formula)")
+                  + ".")
     if every is not None:
         acc_detail += f" Against all {every['members']} margin removals the exact lower bound is {every['lower_exact']:+.4f}."
     cards.append(_card("Is it more accurate than the market?", acc_yes or acc_asym,
@@ -220,6 +223,23 @@ def html_report(model, outcomes, odds=None, market_probs=None, *, title: str = "
         det_txt = "No late-starting edge was detected."
     det_txt += f" Guarantee: {html.escape(ds['guarantee'])}."
 
+    # reliability, descriptive: every (event, outcome) forecast pooled into fixed probability bands
+    pn = p / p.sum(axis=1, keepdims=True)
+    pf, hit = pn.ravel(), (y[:, None] == np.arange(p.shape[1])[None]).ravel()
+    edges = np.array([0, 0.05, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0 + 1e-9])
+    band = np.searchsorted(edges, pf, side="right") - 1
+    rel_rows = []
+    for b in range(len(edges) - 1):
+        m = band == b
+        if m.sum() < 20:
+            continue
+        rel_rows.append(f"<tr><td>{100 * edges[b]:.0f} to {min(100, 100 * edges[b + 1]):.0f}%</td><td class=n>{int(m.sum()):,}</td>"
+                        f"<td class=n>{100 * pf[m].mean():.1f}%</td><td class=n>{100 * hit[m].mean():.1f}%</td></tr>")
+    if labels is not None:
+        for k, name in enumerate(labels):
+            rel_rows.append(f"<tr><td>all forecasts for {html.escape(str(name))}</td><td class=n>{n:,}</td>"
+                            f"<td class=n>{100 * pn[:, k].mean():.1f}%</td><td class=n>{100 * (y == k).mean():.1f}%</td></tr>")
+
     fp = hashlib.sha256(source_bytes if source_bytes is not None else json.dumps(
         {"p": p.round(10).tolist(), "y": y.tolist(), **{k: np.asarray(v).round(10).tolist() for k, v in mk.items()}}).encode()
     ).hexdigest()
@@ -242,11 +262,17 @@ at {alpha:g} (half the budget on the whole record).</p>
 <table><thead><tr><th>slice</th><th style="text-align:right">events</th><th style="text-align:right">log-loss gain</th>
 <th style="text-align:right">e-value</th><th></th></tr></thead><tbody>{''.join(rows)}</tbody></table>
 <h2>Did an edge start late?</h2><p>{det_txt}</p>
+<h2>What it said, and what happened</h2>
+<p class="sub">Every forecast the model made, grouped by the probability it gave. A calibrated model's two percentages
+match up to noise. This table only describes; the test is the card above.</p>
+<table><thead><tr><th>model said</th><th style="text-align:right">forecasts</th><th style="text-align:right">on average</th>
+<th style="text-align:right">happened</th></tr></thead><tbody>{''.join(rel_rows)}</tbody></table>
 <h2>All numbers</h2>
 <table><tbody>
 <tr><td>information: final e, max e, anytime p</td><td class=n>{_fmt_e(info['log_e'])}, {_fmt_e(info['max_log_e'])}, {info['anytime_p']:.3g}</td></tr>
 <tr><td>information: weight on the model inside the best bettor</td><td class=n>{info['lambda_posterior_mean']:.2f}</td></tr>
 {f"<tr><td>profit: final e, max e, anytime p</td><td class=n>{_fmt_e(prof['log_e'])}, {_fmt_e(prof['max_log_e'])}, {prof['anytime_p']:.3g}</td></tr>" if prof else ""}
+<tr><td>calibration: max e, anytime p, tempering the record supports</td><td class=n>{_fmt_e(cal['max_log_e'])}, {cal['anytime_p']:.3g}, {cal['beta_posterior_mean']:.2f}</td></tr>
 <tr><td>mean log loss: model, market</td><td class=n>{acc['mean_log_loss_model']:.4f}, {acc['mean_log_loss_market']:.4f}</td></tr>
 <tr><td>Diebold-Mariano p (fixed-sample, for comparison only)</td><td class=n>{acc['dm_p_two_sided']:.3g}</td></tr>
 <tr><td>late-edge detector: alarm at, onset estimate</td><td class=n>{ds['alarm_at'] or '-'}, {ds['onset_estimate'] or '-'}</td></tr>
