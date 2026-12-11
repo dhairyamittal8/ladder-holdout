@@ -2,6 +2,7 @@ from .detect import EdgeOnsetDetector
 from .edgemap import edge_map
 from .eprocess import (
     BettingCS,
+    CalibrationEProcess,
     KellyWealthEProcess,
     MarketEProcess,
     NullFamily,
@@ -37,6 +38,7 @@ __all__ = [
     "verify_commitment",
     "verify_log",
     "BettingCS",
+    "CalibrationEProcess",
     "KellyWealthEProcess",
     "MarketEProcess",
     "NullFamily",

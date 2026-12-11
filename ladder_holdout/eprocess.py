@@ -352,6 +352,77 @@ class MarketEProcess:
         }
 
 
+# ---------------------------------------------------------------- is the model honest about its own confidence?
+@dataclass
+class CalibrationEProcess:
+    """Anytime-valid test of "outcomes follow the model's own probabilities", aimed at over- and underconfidence.
+
+    Null: y_t ~ p_t given the past. Each alternative tempers the forecast, p_beta proportional to p ** beta: beta < 1
+    flattens it (the model was overconfident), beta > 1 sharpens it (underconfident). For each fixed beta,
+    prod_t p_beta,t(y_t) / p_t(y_t) is a nonnegative martingale with mean 1 under the null, because p_beta,t is fixed
+    once p_t is; the uniform mixture over the beta grid is one too, so Ville's inequality bounds the chance of ever
+    reaching 1 / alpha. The posterior mean of beta is the tempering the record supports, a practical fix.
+
+    A model can carry real information and still be overconfident; this test and MarketEProcess answer different
+    questions. It needs no market.
+    """
+
+    alpha: float = 0.05
+    betas: np.ndarray = field(default_factory=lambda: np.round(np.linspace(0.5, 1.5, 21), 6))
+
+    def __post_init__(self) -> None:
+        if not 0 < self.alpha < 1:
+            raise ValueError("alpha must be in (0, 1)")
+        self.betas = np.asarray(self.betas, dtype=float)
+        if self.betas.min() <= 0:
+            raise ValueError("betas must be positive")
+        self._logw = np.zeros(len(self.betas))
+        self.t = 0
+        self.log_e = 0.0
+        self.max_log_e = 0.0
+        self.path: list[float] = []
+
+    def run(self, p_model, y) -> np.ndarray:
+        """Feed events in time order; returns the log e-value path."""
+        y = np.asarray(y, dtype=int)
+        if y.size == 0:
+            return np.asarray(self.path)
+        p = _check_probs(p_model)
+        if p.ndim != 2 or len(p) != len(y) or y.min() < 0 or y.max() >= p.shape[1]:
+            raise ValueError("need (n, K) model probabilities and n outcomes in range")
+        lp = np.log(np.clip(p, 1e-12, 1.0))  # (n, K)
+        tl = self.betas[:, None, None] * lp[None]  # (B, n, K)
+        ll = tl[:, np.arange(len(y)), y] - logsumexp(tl, axis=2) - lp[np.arange(len(y)), y][None]  # (B, n)
+        cum = self._logw[:, None] + np.cumsum(ll, axis=1)
+        path = logsumexp(cum, axis=0) - math.log(len(self.betas))
+        self._logw = cum[:, -1]
+        self.t += len(y)
+        self.log_e = float(path[-1])
+        self.max_log_e = max(self.max_log_e, float(path.max()))
+        self.path.extend(path.tolist())
+        return np.asarray(self.path)
+
+    @property
+    def rejected(self) -> bool:
+        return self.max_log_e >= math.log(1.0 / self.alpha)
+
+    @property
+    def anytime_p(self) -> float:
+        return min(1.0, math.exp(-self.max_log_e))
+
+    @property
+    def beta_mean(self) -> float:
+        w = np.exp(self._logw - self._logw.max())
+        return float((w * self.betas).sum() / w.sum())
+
+    def summary(self) -> dict:
+        b = self.beta_mean
+        lean = "no evidence of miscalibration" if not self.rejected else ("overconfident" if b < 1 else "underconfident")
+        return {"events": self.t, "log_e": self.log_e, "max_log_e": self.max_log_e, "anytime_p": self.anytime_p,
+                "rejected_at_alpha": self.rejected, "beta_posterior_mean": b, "verdict": lean,
+                "note": "null: outcomes follow the model's own probabilities; beta < 1 means flatten them"}
+
+
 # ---------------------------------------------------------------- can a bettor actually make money? (margin included)
 
 

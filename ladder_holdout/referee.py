@@ -1,6 +1,7 @@
-"""One call, three questions: the full referee for a forecaster against a market.
+"""One call, four questions: the full referee for a forecaster against a market.
 
-A forecaster "beating the market" can mean three different things, and they need three different tests:
+A forecaster "beating the market" can mean three different things, and they need three different tests; a fourth
+asks whether the model's own probabilities can be taken at face value:
 
 1. information   Do the model's probabilities carry information the market price does not?
                  Anytime-valid e-process against a composite, margin-robust null (MarketEProcess).
@@ -8,6 +9,8 @@ A forecaster "beating the market" can mean three different things, and they need
                  Kelly-wealth e-process (KellyWealthEProcess); its null is "no betting strategy grows wealth".
 3. accuracy      Is the model's average loss lower than the de-vigged market's?
                  Log-loss gain with an anytime-valid confidence sequence, plus Diebold-Mariano (HAC) for reference.
+4. calibration   Is the model honest about its own confidence? Anytime test against tempered forecasts p ** beta
+                 (CalibrationEProcess); needs no market and reports the tempering the record supports.
 
 Plus the reliability picture for both sides (CORP decomposition: miscalibration, discrimination, uncertainty).
 The answers can disagree, and the disagreement is the point: a model can carry information (1) that is too small
@@ -21,7 +24,16 @@ import math
 import numpy as np
 
 from .calibration import corp_decomposition, one_vs_rest
-from .eprocess import BettingCS, KellyWealthEProcess, MarketEProcess, NullFamily, asymptotic_cs, betting_cs_batch, devig
+from .eprocess import (
+    BettingCS,
+    CalibrationEProcess,
+    KellyWealthEProcess,
+    MarketEProcess,
+    NullFamily,
+    asymptotic_cs,
+    betting_cs_batch,
+    devig,
+)
 from .inference import diebold_mariano
 from .ledger import scaled_gain
 
@@ -32,7 +44,7 @@ def _log_loss(p: np.ndarray, y: np.ndarray, clip: float) -> np.ndarray:
 
 def referee(model, outcomes, odds=None, market_probs=None, alpha: float = 0.05, clip_p: float = 0.01,
             null: str = "power", max_changes: int = 0, periods=None, paths: bool = False) -> dict:
-    """Run the three-question referee on (n, K) model probabilities, outcomes in 0..K-1 and the market.
+    """Run the four-question referee on (n, K) model probabilities, outcomes in 0..K-1 and the market.
 
     Rows must be in time order and the model's row t must have been fixed before outcome t was known.
     `odds` are decimal odds (margin included); `market_probs` are already-fair probabilities (an exchange mid,
@@ -128,6 +140,10 @@ def referee(model, outcomes, odds=None, market_probs=None, alpha: float = 0.05, 
             "note": "intersection-union: lower bounds hold for 'model beats every de-vig member' with no multiplicity cost",
         }
 
+    cal = CalibrationEProcess(alpha=alpha)
+    cal.run(p, y)
+    out["calibration"] = cal.summary()
+
     def corp(probs):
         parts = [corp_decomposition(xi, yi, "brier") for xi, yi in one_vs_rest(probs, y)]
         return {"score": sum(d.score for d in parts), "miscalibration": sum(d.mcb for d in parts),
@@ -173,9 +189,16 @@ def _verdict(r: dict) -> str:
         if fam[key] <= 0 or (key == "lower_asymptotic" and not fam.get("asymptotic_trusted", True)):
             word = (f"accuracy: better than proportional de-vig only, not shown against every margin removal"
                     f" (hardest member {fam['hardest_member']})")
+    cal = r.get("calibration")
+    calline = None
+    if cal is not None:
+        calline = (f"calibration: {cal['verdict']} (anytime p {cal['anytime_p']:.3g};"
+                   f" the record supports tempering by {cal['beta_posterior_mean']:.2f})")
     lines.append(f"{word} (log-loss gain {acc['gain_log_loss']:+.5f}; {100 * (1 - a):.0f}% anytime CS exact [{lo:+.4f}, {hi:+.4f}],"
                  f" asymptotic [{alo:+.4f}, {ahi:+.4f}])")
     if fam is not None:
         lines.append(f"  against every one of {fam['members']} de-vig members: lower bound exact {fam['lower_exact']:+.4f},"
                      f" asymptotic {fam['lower_asymptotic']:+.4f}")
+    if calline:
+        lines.append(calline)
     return "\n".join(lines)

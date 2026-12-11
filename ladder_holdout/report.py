@@ -6,7 +6,7 @@
 or `ladder-holdout report forecasts.csv --out report.html`. The page has no external assets: the evidence chart is
 inline SVG with a small script for the hover readout, it follows the reader's light or dark setting, and every number
 on it is also in a table. It runs the referee (information, profit, accuracy), the edge map and the late-edge detector
-on the same data, so the reader sees the three questions answered separately, where any edge lives, and whether one
+on the same data, so the reader sees the four questions answered separately, where any edge lives, and whether one
 appeared part-way through.
 """
 
@@ -42,7 +42,7 @@ max-width:960px;margin:0 auto;padding:32px 24px}
 .lh .card{background:var(--surface-2);border:1px solid var(--border);border-radius:10px;padding:14px 16px}
 .lh .card .q{color:var(--text-secondary);font-size:13px}.lh .card .a{font-size:20px;font-weight:600;margin:2px 0 6px}
 .lh .card .a .mark{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:8px;vertical-align:1px}
-.lh .yes{background:var(--good)}.lh .no{background:var(--muted)}
+.lh .yes{background:var(--good)}.lh .no{background:var(--muted)}.lh .warn{background:var(--series-2)}
 .lh .card .d{color:var(--text-secondary);font-size:13px}
 .lh table{border-collapse:collapse;width:100%;font-size:13px;font-variant-numeric:tabular-nums}
 .lh th,.lh td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--border)}
@@ -127,8 +127,8 @@ def _evidence_svg(series: list[tuple[str, str, np.ndarray]], alpha: float, n: in
     return "".join(parts), data
 
 
-def _card(question: str, yes: bool, answer_yes: str, answer_no: str, detail: str) -> str:
-    cls, ans = ("yes", answer_yes) if yes else ("no", answer_no)
+def _card(question: str, yes: bool, answer_yes: str, answer_no: str, detail: str, yes_cls: str = "yes") -> str:
+    cls, ans = (yes_cls, answer_yes) if yes else ("no", answer_no)
     return (f'<div class="card"><div class="q">{html.escape(question)}</div><div class="a"><span class="mark {cls}"></span>'
             f'{html.escape(ans)}</div><div class="d">{detail}</div></div>')
 
@@ -177,6 +177,13 @@ def html_report(model, outcomes, odds=None, market_probs=None, *, title: str = "
         acc_detail += f" Against all {every['members']} margin removals the exact lower bound is {every['lower_exact']:+.4f}."
     cards.append(_card("Is it more accurate than the market?", acc_yes or acc_asym,
                        "Yes" if acc_yes else "Yes, large-sample only", "Not shown", html.escape(acc_detail)))
+
+    cal = r["calibration"]
+    cal_detail = (f"Evidence that the model's own probabilities are off peaked at e = {_fmt_e(cal['max_log_e'])} "
+                  f"(anytime p = {cal['anytime_p']:.3g}). The record supports raising them to the power "
+                  f"{cal['beta_posterior_mean']:.2f} and renormalising (below 1 flattens them).")
+    cards.append(_card("Is it honest about its own confidence?", cal["rejected_at_alpha"],
+                       cal["verdict"].capitalize(), "No evidence it is off", html.escape(cal_detail), yes_cls="warn"))
 
     series = [("information", "--series-1", np.asarray(r["paths"]["information"]))]
     if r["paths"]["profit"] is not None:

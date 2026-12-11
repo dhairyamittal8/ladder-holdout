@@ -61,6 +61,16 @@ For each member θ the per-event log-loss gain is d_t(θ) = log p_t(y_t) − log
 
 **What "mean" means here.** The coverage guarantee is for a gain whose conditional mean is the same at every event. If the model's advantage changes over time (it learns, or the market adapts), there is no single mean to cover, and the running intersection of the intervals can even come up empty. The code then sets a flag (`empty` on `BettingCS`, `gain_cs_no_constant_mean` in the referee, ledger and certificate) and keeps the last non-empty interval, which contains the empty set and so claims nothing new. Read that flag as "no constant gain fits these data". For questions about a changing edge, use the information e-process (sections 1 to 3), which is valid for any pattern of conditional means, or the change detector in section 9.
 
+## 5b. Is the model honest about its own confidence? (`CalibrationEProcess`)
+
+Null: y_t ~ p_t given the past, the model's own forecast. For β > 0 let p_{β,t} ∝ p_t^β (β < 1 flattens, β > 1 sharpens).
+
+**Claim.** E_t = (1/|B|) Σ_{β∈B} Π_{s≤t} p_{β,s}(y_s) / p_s(y_s) is a test martingale under the null, so P(sup_t E_t ≥ 1/α) ≤ α.
+
+**Proof.** p_{β,s} is a function of p_s alone, fixed before y_s. Under the null E[p_{β,s}(y_s) / p_s(y_s) | past] = Σ_k p_s(k) p_{β,s}(k) / p_s(k) = 1 (sum over outcomes with p_s(k) > 0, which carry all the null's mass). So each product is a nonnegative martingale with mean 1, and so is their average. Ville's inequality finishes. ∎
+
+The posterior mean of β under the uniform prior is reported as the tempering the record supports. The test can reject for a model with real information that is overconfident, and pass a model with no information that is calibrated (the market itself): it is a separate question from sections 1 to 5.
+
 ## 6. Many models at once: false discovery rate
 
 A board receives models j = 1, 2, ... over time, each with its own null H_j and evidence. R is the number of certified models and V the number of certified true nulls; FDR = E[V / max(R, 1)].

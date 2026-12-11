@@ -2,7 +2,7 @@
 
 **A referee for "my model beats the market" claims that cannot be fooled by peeking, by trying many models, by choosing how to strip the bookmaker's margin, or by quietly deleting the losses.**
 
-Version 0.4 adds an anytime-valid, tamper-evident proof-of-edge system on top of the original Ladder holdout oracle (still here, described in the second half). Everything is numpy-only, free, and tested (162 tests, CI on Python 3.10 and 3.12). Every validity claim is proved in [THEORY.md](THEORY.md).
+Version 0.4 adds an anytime-valid, tamper-evident proof-of-edge system on top of the original Ladder holdout oracle (still here, described in the second half). Everything is numpy-only, free, and tested (166 tests, CI on Python 3.10 and 3.12). Every validity claim is proved in [THEORY.md](THEORY.md).
 
 ## In plain English
 
@@ -20,7 +20,7 @@ This project closes all four doors at once:
 - **Forecasts that are locked before kick-off.** Each forecast is published as a SHA-256 fingerprint before the event. Afterwards anyone can check the fingerprint, the order, the timing and that no event was dropped, and recompute the evidence themselves from one JSON file.
 - **Many models and many slices, honestly counted.** A live leaderboard certifies models as they are submitted, and an edge map says which kinds of match carry the edge. In both, the expected share of false certifications stays under 5% however many are tried and however their results depend on each other.
 - **An alarm for an edge that starts late.** A change detector notices a model that only starts beating the market partway through, with at most a 5% chance of a false alarm over the whole run, and estimates when the edge began.
-- **Three separate questions, three separate answers.** Does the model know something the market doesn't (information)? Could you make money at the real odds, margin included (profit)? Is it more accurate on average (accuracy)? These disagree all the time, and the disagreement is where people lose money.
+- **Four separate questions, four separate answers.** Does the model know something the market doesn't (information)? Could you make money at the real odds, margin included (profit)? Is it more accurate on average (accuracy)? Is it honest about its own confidence (calibration)? These disagree all the time, and the disagreement is where people lose money.
 
 It does not find edges and it is not betting advice. Its job is to tell you cheaply, before you risk money, whether an edge is real.
 
@@ -28,7 +28,7 @@ It does not find edges and it is not betting advice. Its job is to tell you chea
 
 ```bash
 pip install -e ".[dev]"
-pytest -q                                          # 162 tests
+pytest -q                                          # 166 tests
 python examples/tour.py                            # the v0.4 API in one page: referee, leaderboard, edge map, detector
 python examples/proof_of_edge.py                   # lock forecasts and odds, settle, certify, then try 5 ways to cheat
 ladder-holdout verify examples/out/certificate.json --require-anchors
@@ -43,7 +43,7 @@ ladder-holdout report examples/out/demo_forecasts.csv --out report.html         
 ladder-holdout plan examples/out/demo_forecasts.csv                                # before you start: how many matches until a yes?
 ```
 
-`ladder-holdout report` writes a single HTML file with no outside assets: three plain-language answers, the evidence over time (hover for the value after any event), the edge map, the late-edge check and every number in a table. It follows the reader's light or dark setting and records a SHA-256 fingerprint of the input file, so a reader can tell which data it describes.
+`ladder-holdout report` writes a single HTML file with no outside assets: four plain-language answers, the evidence over time (hover for the value after any event), the edge map, the late-edge check and every number in a table. It follows the reader's light or dark setting and records a SHA-256 fingerprint of the input file, so a reader can tell which data it describes.
 
 ![The report's evidence chart for the demo](figures/report_chart.png)
 
@@ -56,6 +56,7 @@ information: YES (anytime p 0.00317, max e 316, model weight 0.84, null power)
 profit: not shown (anytime p 0.123 at the real odds, margin included)
 accuracy: undecided (log-loss gain +0.00466; 95% anytime CS exact [-0.0115, +0.0207], asymptotic [-0.0013, +0.0107])
   against every one of 41 de-vig members: lower bound exact -0.0161, asymptotic -0.0036
+calibration: no evidence of miscalibration (anytime p 0.223; the record supports tempering by 1.05)
 ```
 
 The model knows something the market does not, but over six seasons that has not yet been worth the 5% margin, and the accuracy gain is not yet resolved. With the stricter null (power and Shin de-vig together, and a bookmaker that may change its longshot shading at up to 3 season starts), the information evidence falls from e = 316 to:
@@ -288,6 +289,8 @@ So publish the anchor heads somewhere you do not control (a tweet, a git tag, an
 **Profit: Kelly wealth at the real odds.** `KellyWealthEProcess` runs bettors that stake exact multi-outcome Kelly fractions (Smoczynski and Tomkins, 2010) for beliefs λ p + (1 − λ) q, scaled by 1/4, 1/2, 1, and paid at the quoted odds, margin included. Under the null "no outcome has positive expected value at the quoted odds" every such bettor's wealth is a nonnegative supermartingale, so the same Ville bound applies. This is the stricter question and the one that matters for money.
 
 **Accuracy: confidence sequences for the log-loss gain.** Two intervals that hold at every time simultaneously: an exact one for bounded observations (hedged-capital betting CS, Waudby-Smith and Ramdas, 2024, with a predictable plug-in bet and endpoints rounded outward), and an asymptotic one from a Gaussian mixture (time-uniform central limit theory, Waudby-Smith, Arnold, Wu, Wang and Ramdas, 2024), which is much tighter but only valid as n grows. Diebold-Mariano with Newey-West variance and the Harvey-Leybourne-Newbold correction is reported for reference, labelled as a fixed-sample test.
+
+**Calibration: is the model honest about its own confidence?** `CalibrationEProcess` tests "outcomes follow the model's own probabilities" against tempered versions p^β (β below 1 flattens an overconfident model, above 1 sharpens an underconfident one), mixed over β. It is a test martingale for the same reason as above, needs no market, and reports the β the record supports, which is a direct fix. A model can carry real information and still be overconfident; on a simulated league a model sharpened to p^1.6 was flagged with suggested β 0.67 (the exact fix is 1/1.6 ≈ 0.63).
 
 **Precommitment ledger.** `PrecommitLedger.commit()` publishes SHA-256(event id, probabilities, 16-byte random nonce) before the event; nothing about the forecast leaks. `settle()` reveals forecast and nonce with the odds and result. Every entry is hash-chained. `verify_certificate()` recomputes from the file alone: chain integrity, one commitment per event and before its start, digest match on every reveal, no finished event left unsettled (judged by the verifier's own clock, so a backdated issue date hides nothing), prices locked in at commit time used unchanged, anchors consistent with the chain, and the e-value and confidence sequence recomputed in canonical order (kick-off time, then id) so the producer cannot reorder events to inflate the running maximum. Because the evidence is a test martingale, the producer may retrain or switch models between events as often as they like, and may skip events, as long as the decision is made before the outcome; none of that inflates the false-alarm rate.
 
