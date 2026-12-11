@@ -18,6 +18,8 @@ This project closes all four doors at once:
 - **Evidence that is valid whenever you look.** Instead of a p-value, it keeps an *e-value*: the wealth of a fair bet against the market. You can check it after every match, forever, and the chance it ever reaches 20 when there is no edge is at most 5%. That is a theorem (Ville's inequality), not a simulation result.
 - **A benchmark that cannot be gamed.** The model must beat *every* reasonable way of removing the margin at once, not just the simplest one.
 - **Forecasts that are locked before kick-off.** Each forecast is published as a SHA-256 fingerprint before the event. Afterwards anyone can check the fingerprint, the order, the timing and that no event was dropped, and recompute the evidence themselves from one JSON file.
+- **Many models and many slices, honestly counted.** A live leaderboard certifies models as they are submitted, and an edge map says which kinds of match carry the edge. In both, the expected share of false certifications stays under 5% however many are tried and however their results depend on each other.
+- **An alarm for an edge that starts late.** A change detector notices a model that only starts beating the market partway through, with at most a 5% chance of a false alarm over the whole run, and estimates when the edge began.
 - **Three separate questions, three separate answers.** Does the model know something the market doesn't (information)? Could you make money at the real odds, margin included (profit)? Is it more accurate on average (accuracy)? These disagree all the time, and the disagreement is where people lose money.
 
 It does not find edges and it is not betting advice. Its job is to tell you cheaply, before you risk money, whether an edge is real.

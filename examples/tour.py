@@ -32,7 +32,7 @@ r = referee(sharp, y, odds=odds)
 info = r["information"]
 print(f"   information e-value {info['e_value']:.3g} (reject the market at 20); anytime p {info['anytime_p']:.2g}")
 
-print("2. Leaderboard: the sharp model, one that copies the bookmaker, and a coin-flip-ish one")
+print("2. Leaderboard: the sharp model, one that copies the bookmaker, and one that knows nothing")
 board = Leaderboard(alpha=0.05, gamma=uniform_gamma(3))  # at most three models will be submitted
 copycat = fair  # the bookmaker's own fair price: no edge by construction
 noisy = np.full_like(truth, 1 / 3)  # knows nothing
