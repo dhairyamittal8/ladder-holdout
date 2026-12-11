@@ -184,14 +184,16 @@ def html_report(model, outcomes, odds=None, market_probs=None, *, title: str = "
                        "Yes" if acc_yes else "Yes, large-sample only", "Not shown", html.escape(acc_detail)))
 
     cal = r["calibration"]
-    cal_detail = (f"Evidence that the model's own probabilities are off peaked at e = {_fmt_e(cal['max_log_e'])} "
-                  f"(anytime p = {cal['anytime_p']:.3g}). The record supports raising them to the power "
-                  f"{cal['beta_posterior_mean']:.2f} and renormalising (below 1 flattens them).")
     flag = cal.get("outcome_flag")
+    cal_detail = (f"Evidence that the model's own probabilities are off peaked at e = {_fmt_e(cal['max_log_e'])} "
+                  f"(anytime p = {cal['anytime_p']:.3g}).")
+    if flag is None or abs(cal["beta_posterior_mean"] - 1) >= 0.05:
+        cal_detail += (f" The record supports raising them to the power {cal['beta_posterior_mean']:.2f} and"
+                       f" renormalising (below 1 flattens them).")
     if flag is not None:
         name = flag.get("label", f"outcome {flag['outcome']}")
-        cal_detail += (f" It also {flag['direction']} {name}: it gave it {100 * flag['model_mean']:.1f}% on average,"
-                       f" and it happened {100 * flag['observed']:.1f}% of the time.")
+        cal_detail += (f" The model gave {name} {100 * flag['model_mean']:.1f}% on average, and {name} happened"
+                       f" {100 * flag['observed']:.1f}% of the time, so it {flag['direction'][:-1]}s that outcome.")
     cards.append(_card("Is it honest about its own confidence?", cal["rejected_at_alpha"],
                        cal["verdict"].capitalize(), "No evidence it is off", html.escape(cal_detail), yes_cls="warn"))
 

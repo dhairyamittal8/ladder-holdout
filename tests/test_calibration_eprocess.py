@@ -100,7 +100,7 @@ def test_shifts_catch_an_underrated_draw_and_name_it():
     s = wide.summary()
     assert wide.max_log_e > plain.max_log_e
     assert s["rejected_at_alpha"] and s["outcome_flag"]["outcome"] == 1
-    assert s["outcome_flag"]["direction"] == "underrated" and "underrated outcome 1" in s["verdict"]
+    assert s["outcome_flag"]["direction"] == "underrated" and "underrates outcome 1" in s["verdict"]
     assert 0.15 < s["shift_posterior_mean"][1] - s["shift_posterior_mean"][2] < 0.55
 
 
@@ -112,7 +112,7 @@ def test_referee_names_the_flagged_outcome():
     t /= t.sum(1, keepdims=True)
     y = _draw(t, rng)
     r = referee(p, y, market_probs=p, labels=["home", "draw", "away"])
-    assert "underrated draw" in r["calibration"]["verdict"]
+    assert "underrates draw" in r["calibration"]["verdict"]
     assert "draw: model" in r["verdict"]
     with pytest.raises(ValueError):
         referee(p, y, market_probs=p, labels=["home", "away"])

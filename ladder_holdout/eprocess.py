@@ -513,7 +513,7 @@ class CalibrationEProcess:
                     parts.append("underconfident")
                 if "outcome_flag" in out:
                     f = out["outcome_flag"]
-                    parts.append(f"{f['direction']} outcome {f['outcome']}")
+                    parts.append(f"{f['direction'][:-1]}s outcome {f['outcome']}")  # "underrates outcome 1"
                 out["verdict"] = ", and ".join(parts) if parts else "miscalibrated"
         return out
 
