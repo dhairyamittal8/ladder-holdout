@@ -28,7 +28,7 @@ import math
 
 import numpy as np
 
-from .eprocess import MarketEProcess, NullFamily, devig, kelly_fractions
+from .eprocess import MarketEProcess, NullFamily, devig, kelly_fractions_batch
 
 FAMILIES = {"point": NullFamily.point, "power": NullFamily.power, "shin": NullFamily.shin, "robust": NullFamily.robust}
 
@@ -42,14 +42,13 @@ def _kelly_growth_table(p: np.ndarray, q: np.ndarray, o: np.ndarray, lambdas, sc
     """log wealth factor for every (event, bettor, outcome): the profit e-process without its per-event loop."""
     n, k = p.shape
     out = np.empty((n, len(lambdas) * len(scales), k))
-    for i in range(n):
-        j = 0
-        for lam in lambdas:
-            b = kelly_fractions(lam * p[i] + (1 - lam) * q[i], o[i])
-            staked = b.sum()
-            for c in scales:
-                out[i, j] = np.log(np.maximum(1.0 - c * staked + c * b * o[i], 1e-300))
-                j += 1
+    j = 0
+    for lam in lambdas:
+        b = kelly_fractions_batch(lam * p + (1 - lam) * q, o)
+        staked = b.sum(axis=1, keepdims=True)
+        for c in scales:
+            out[:, j] = np.log(np.maximum(1.0 - c * staked + c * b * o, 1e-300))
+            j += 1
     return out
 
 

@@ -109,7 +109,10 @@ class EdgeOnsetDetector:
         """One event (index self.t). Returns log M_t. Forecasts must be fixed before the outcome."""
         self._set_mode("general")
         p, y, q_ref, q_null = self._inputs(p_model, int(y), odds, market_probs)
-        y = int(y)
+        return self._step(p, int(y), q_ref, q_null)
+
+    def _step(self, p, y: int, q_ref, q_null) -> float:
+        """One event from checked inputs: p and q_ref (K,), q_null (G, K)."""
         if self._hi == len(self._starts):  # grow storage (and drop rows that the window has closed)
             keep = slice(self._lo, self._hi)
             cap = max(16, 2 * (self._hi - self._lo))
@@ -152,10 +155,9 @@ class EdgeOnsetDetector:
         if q_null.shape[0] == 1 and self.window is None and self._mode != "general":
             self._set_mode("fast")
             return self._run_point(p, y, q_ref, q_null[0])
-        o = None if odds is None else np.asarray(odds, dtype=float)
-        mp = None if market_probs is None else np.asarray(market_probs, dtype=float)
-        for i in range(len(y)):
-            self.update(p[i], y[i], odds=None if o is None else o[i], market_probs=None if mp is None else mp[i])
+        self._set_mode("general")
+        for i in range(len(y)):  # inputs checked and de-vigged once for the whole batch above
+            self._step(p[i], int(y[i]), q_ref[i], q_null[:, i])
         return np.asarray(self.path)
 
     def _run_point(self, p, y, q_ref, q_null) -> np.ndarray:

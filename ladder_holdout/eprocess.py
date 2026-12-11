@@ -453,6 +453,36 @@ def kelly_fractions(belief, odds) -> np.ndarray:
     return b
 
 
+def kelly_fractions_batch(belief, odds) -> np.ndarray:
+    """kelly_fractions for many events at once: belief and odds are (n, K); returns (n, K) stakes.
+
+    The same greedy rule, run as a loop over the K sorted positions with all events in parallel."""
+    r = np.asarray(belief, dtype=float)
+    o = np.asarray(odds, dtype=float)
+    n, k = r.shape
+    order = np.argsort(-(r * o), axis=1, kind="stable")
+    rs = np.take_along_axis(r, order, axis=1)
+    os_ = np.take_along_axis(o, order, axis=1)
+    R = np.ones(n)
+    active = np.ones(n, dtype=bool)
+    nback = np.zeros(n, dtype=int)
+    cr, ci = np.zeros(n), np.zeros(n)
+    for j in range(k):
+        go = active & (rs[:, j] * os_[:, j] > R)
+        cr = np.where(go, cr + rs[:, j], cr)
+        ci = np.where(go, ci + 1.0 / os_[:, j], ci)
+        den = 1.0 - ci
+        with np.errstate(divide="ignore", invalid="ignore"):
+            rnew = np.where(den > 0, (1.0 - cr) / np.where(den > 0, den, 1.0), 0.0)
+        R = np.where(go, rnew, R)
+        nback = np.where(go, j + 1, nback)
+        active = go & (den > 0)
+    bs = np.where(np.arange(k)[None, :] < nback[:, None], np.maximum(rs - R[:, None] / os_, 0.0), 0.0)
+    b = np.empty_like(bs)
+    np.put_along_axis(b, order, bs, axis=1)
+    return b
+
+
 @dataclass
 class KellyWealthEProcess:
     """Anytime-valid test of "this model can make money at the odds actually on offer" (margin included).
@@ -499,9 +529,31 @@ class KellyWealthEProcess:
         return self.log_e
 
     def run(self, p_model, y, odds) -> np.ndarray:
-        p_model, odds = np.asarray(p_model, float), np.asarray(odds, float)
-        for i in range(len(y)):
-            self.update(p_model[i], y[i], odds[i])
+        """Feed events in time order (vectorised; same numbers as calling update() for each event)."""
+        y = np.asarray(y, dtype=int)
+        if y.size == 0:
+            return np.asarray(self.path)
+        p = _check_probs(p_model)
+        o = np.asarray(odds, dtype=float)
+        if p.ndim != 2 or o.shape != p.shape or len(y) != len(p) or y.min() < 0 or y.max() >= p.shape[1]:
+            raise ValueError("need (n, K) model probabilities and odds and n outcomes in range")
+        q = devig(o, self.reference)
+        idx = np.arange(len(y))
+        steps = np.empty((len(self._grid), len(y)))
+        cache: dict[float, tuple[np.ndarray, np.ndarray]] = {}
+        for j, (lam, c) in enumerate(self._grid):
+            if lam not in cache:
+                b = kelly_fractions_batch(lam * p + (1 - lam) * q, o)
+                cache[lam] = (b.sum(axis=1), b[idx, y] * o[idx, y])
+            staked, payout = cache[lam]
+            steps[j] = np.log(np.maximum(1.0 - c * staked + c * payout, 1e-300))
+        cum = self._logw[:, None] + np.cumsum(steps, axis=1)
+        path = logsumexp(cum, axis=0) - math.log(len(self._grid))
+        self._logw = cum[:, -1].copy()
+        self.t += len(y)
+        self.log_e = float(path[-1])
+        self.max_log_e = max(self.max_log_e, float(path.max()))
+        self.path.extend(path.tolist())
         return np.asarray(self.path)
 
     @property
@@ -592,6 +644,7 @@ class BettingCS:
         self._ss = 0.25
         self._l, self._u = 0.0, 1.0
         self._thr = math.log(1.0 / self.alpha)
+        self._a, self._b = 0, self.grid  # active window of the grid (see betting_cs_batch)
         self.empty = False
 
     def update(self, x: float) -> tuple[float, float]:
@@ -603,12 +656,14 @@ class BettingCS:
         t = self._t
         sig2 = self._ss / t  # predictable variance estimate (uses data before x)
         lam = math.sqrt(2.0 * math.log(2.0 / self.alpha) / (sig2 * t * math.log(t + 1.0)))
-        lp = np.minimum(lam, self.c / self._m)
-        lm = np.minimum(lam, self.c / (1.0 - self._m))
-        self._lkp += np.log1p(lp * (z - self._m))
-        self._lkm += np.log1p(-lm * (z - self._m))
-        logk = np.logaddexp(self._lkp, self._lkm) + math.log(0.5)
-        inside = np.flatnonzero(logk < self._thr)
+        a, b = self._a, self._b
+        m = self._m[a:b]
+        lp = np.minimum(lam, self.c / m)
+        lm = np.minimum(lam, self.c / (1.0 - m))
+        self._lkp[a:b] += np.log1p(lp * (z - m))
+        self._lkm[a:b] += np.log1p(-lm * (z - m))
+        logk = np.logaddexp(self._lkp[a:b], self._lkm[a:b]) + math.log(0.5)
+        inside = a + np.flatnonzero(logk < self._thr)
         if inside.size:
             # the set of means not yet rejected is an interval; widen to the neighbouring grid points so the
             # reported interval contains the exact one (grid rounding must never make the interval too narrow)
@@ -624,6 +679,8 @@ class BettingCS:
                 self.empty = True
         else:
             self.empty = True
+        self._a = max(0, int(np.searchsorted(self._m, self._l, side="left")) - 1)
+        self._b = min(self.grid, int(np.searchsorted(self._m, self._u, side="right")) + 1)
         # update the plug-in mean and variance *after* the bet
         self._sum += z
         self._mu = (0.5 + self._sum) / (t + 1)
@@ -661,18 +718,25 @@ def betting_cs_batch(x, alpha: float = 0.05, lo: float = -1.0, hi: float = 1.0, 
     lcur, ucur = np.zeros(g_rows), np.ones(g_rows)
     thr = math.log(1.0 / alpha)
     cap_p, cap_m = c / m, c / (1.0 - m)
+    # Grid points outside the running intersection can never be reported again (the intersection only shrinks), so
+    # only the window [lowest current lower end - 1, highest current upper end + 1] across rows is updated. The
+    # result is identical to updating the whole grid, because the rejection set is an interval and the endpoints
+    # outside the window only ever enter through max(lcur, .) and min(ucur, .).
+    a, b = 0, grid
     for t in range(1, n + 1):
         zt = z[:, t - 1]
         lam = np.sqrt(2.0 * math.log(2.0 / alpha) / ((ss / t) * t * math.log(t + 1.0)))
-        lp = np.minimum(lam[:, None], cap_p[None, :])
-        lm = np.minimum(lam[:, None], cap_m[None, :])
-        d = zt[:, None] - m[None, :]
-        lkp += np.log1p(lp * d)
-        lkm += np.log1p(-lm * d)
-        inside = (np.logaddexp(lkp, lkm) + math.log(0.5)) < thr
+        mw = m[a:b]
+        lp = np.minimum(lam[:, None], cap_p[None, a:b])
+        lm = np.minimum(lam[:, None], cap_m[None, a:b])
+        d = zt[:, None] - mw[None, :]
+        lkp[:, a:b] += np.log1p(lp * d)
+        lkm[:, a:b] += np.log1p(-lm * d)
+        inside = (np.logaddexp(lkp[:, a:b], lkm[:, a:b]) + math.log(0.5)) < thr
         any_in = inside.any(axis=1)
-        i0 = np.where(any_in, inside.argmax(axis=1), 0)
-        i1 = np.where(any_in, grid - 1 - inside[:, ::-1].argmax(axis=1), grid - 1)
+        w = b - a
+        i0 = a + np.where(any_in, inside.argmax(axis=1), 0)
+        i1 = a + np.where(any_in, w - 1 - inside[:, ::-1].argmax(axis=1), w - 1)
         lnew = np.where(i0 > 0, m[np.maximum(i0 - 1, 0)], 0.0)
         unew = np.where(i1 < grid - 1, m[np.minimum(i1 + 1, grid - 1)], 1.0)
         lnext, unext = np.maximum(lcur, lnew), np.minimum(ucur, unew)
@@ -682,6 +746,8 @@ def betting_cs_batch(x, alpha: float = 0.05, lo: float = -1.0, hi: float = 1.0, 
         s += zt
         mu = (0.5 + s) / (t + 1)
         ss += (zt - mu) ** 2
+        a = max(0, int(np.searchsorted(m, lcur.min(), side="left")) - 1)
+        b = min(grid, int(np.searchsorted(m, ucur.max(), side="right")) + 1)
     span = hi - lo
     return np.stack([lo + span * lcur, lo + span * ucur], axis=1)
 

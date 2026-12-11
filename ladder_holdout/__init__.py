@@ -10,6 +10,7 @@ from .eprocess import (
     bet_log_eprocess,
     devig,
     kelly_fractions,
+    kelly_fractions_batch,
 )
 from .ladder import (
     LadderHoldout,
@@ -53,6 +54,7 @@ __all__ = [
     "plan",
     "EdgeOnsetDetector",
     "kelly_fractions",
+    "kelly_fractions_batch",
     "PrecommitLedger",
     "verify_certificate",
     "referee",
