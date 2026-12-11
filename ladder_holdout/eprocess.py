@@ -455,3 +455,31 @@ class BettingCS:
     @property
     def n(self) -> int:
         return self._t
+
+
+# ---------------------------------------------------------------- asymptotic confidence sequence
+
+
+def asymptotic_cs(x, alpha: float = 0.05, t_opt: int | None = None) -> dict:
+    """Asymptotic confidence sequence for a mean (Waudby-Smith, Arnold, Wu, Wang and Ramdas, Ann. Statist. 2024).
+
+    The time-uniform analogue of a CLT interval: mu_hat_t +- sigma_hat_t * sqrt(2 (t rho^2 + 1) / (t^2 rho^2)
+    * log(sqrt(t rho^2 + 1) / alpha)), from a Gaussian (Robbins) mixture. It needs no bounds on the data, adapts
+    to the variance and is much tighter than a bounded betting CS when observations are concentrated, at the price
+    of being valid only asymptotically (the coverage error vanishes as t grows, uniformly over time).
+    rho is tuned so the width is smallest at t_opt (default: the final sample size).
+    Returns the path of lower and upper bounds and the final interval.
+    """
+    x = np.asarray(x, dtype=float)
+    n = len(x)
+    if n < 2:
+        raise ValueError("need at least two observations")
+    t = np.arange(1, n + 1)
+    mean = np.cumsum(x) / t
+    var = np.maximum(np.cumsum(x * x) / t - mean**2, 0.0)
+    tt = float(t_opt or n)
+    la = -2.0 * math.log(alpha)
+    rho2 = (la + math.log(la + 1.0)) / tt
+    half = np.sqrt(var) * np.sqrt(2.0 * (t * rho2 + 1.0) / (t**2 * rho2) * np.log(np.sqrt(t * rho2 + 1.0) / alpha))
+    lo, hi = mean - half, mean + half
+    return {"lo": lo, "hi": hi, "interval": (float(lo[-1]), float(hi[-1])), "mean": float(mean[-1]), "rho2": rho2}

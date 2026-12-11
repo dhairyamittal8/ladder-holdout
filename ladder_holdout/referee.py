@@ -21,7 +21,7 @@ import math
 import numpy as np
 
 from .calibration import corp_decomposition, one_vs_rest
-from .eprocess import BettingCS, KellyWealthEProcess, MarketEProcess, NullFamily, devig
+from .eprocess import BettingCS, KellyWealthEProcess, MarketEProcess, NullFamily, asymptotic_cs, devig
 from .inference import diebold_mariano
 from .ledger import scaled_gain
 
@@ -80,11 +80,15 @@ def referee(model, outcomes, odds=None, market_probs=None, alpha: float = 0.05, 
     lo, hi = cs.interval
     ll_model, ll_market = _log_loss(p, y, clip_p), _log_loss(q, y, clip_p)
     dm = diebold_mariano(ll_model, ll_market)
+    acs = asymptotic_cs(ll_market - ll_model, alpha=alpha)
     out["accuracy"] = {
         "mean_log_loss_model": float(ll_model.mean()),
         "mean_log_loss_market": float(ll_market.mean()),
         "gain_log_loss": float((ll_market - ll_model).mean()),
         "gain_cs_log_loss": [lo * m, hi * m],
+        "gain_cs_log_loss_note": "exact for any data distribution (bounded via clip_p), conservative",
+        "gain_asymptotic_cs_log_loss": list(acs["interval"]),
+        "gain_asymptotic_cs_note": "time-uniform CLT (Waudby-Smith et al. 2024): tighter, valid as n grows",
         "dm_stat": dm.stat,
         "dm_p_two_sided": dm.p_two_sided,
         "dm_note": "fixed-sample test: valid only if n was fixed in advance and looked at once",
@@ -111,11 +115,17 @@ def _verdict(r: dict) -> str:
         lines.append(("profit: YES" if prof["rejected_at_alpha"] else "profit: not shown")
                      + f" (anytime p {prof['anytime_p']:.3g} at the real odds, margin included)")
     lo, hi = acc["gain_cs_log_loss"]
+    alo, ahi = acc["gain_asymptotic_cs_log_loss"]
     if lo > 0:
         word = "accuracy: model better"
     elif hi < 0:
         word = "accuracy: market better"
+    elif alo > 0:
+        word = "accuracy: model better (asymptotic CS only)"
+    elif ahi < 0:
+        word = "accuracy: market better (asymptotic CS only)"
     else:
         word = "accuracy: undecided"
-    lines.append(f"{word} (log-loss gain {acc['gain_log_loss']:+.5f}, {100 * (1 - a):.0f}% anytime CS [{lo:+.4f}, {hi:+.4f}])")
+    lines.append(f"{word} (log-loss gain {acc['gain_log_loss']:+.5f}; {100 * (1 - a):.0f}% anytime CS exact [{lo:+.4f}, {hi:+.4f}],"
+                 f" asymptotic [{alo:+.4f}, {ahi:+.4f}])")
     return "\n".join(lines)

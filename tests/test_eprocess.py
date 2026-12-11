@@ -158,3 +158,23 @@ def test_kelly_eprocess_valid_under_fair_book_and_finds_real_value():
     k = KellyWealthEProcess()
     k.run(truth, y, 1 / (book * 1.03))
     assert k.rejected and k.summary()["best_bettor"]["log_wealth"] > 3
+
+
+def test_asymptotic_cs_time_uniform_coverage_and_tighter_than_betting():
+    from ladder_holdout.eprocess import asymptotic_cs
+
+    rng = np.random.default_rng(5)
+    miss = 0
+    reps = 300
+    for _ in range(reps):
+        x = rng.normal(0.01, 0.05, 2000)
+        r = asymptotic_cs(x, alpha=0.1)
+        miss += bool(((r["lo"][30:] > 0.01) | (r["hi"][30:] < 0.01)).any())
+    assert miss / reps < 0.13  # time-uniform: the bound must hold at all 1,970 looks at once
+    x = np.clip(rng.normal(0.004, 0.03, 3000), -1, 1)
+    a = asymptotic_cs(x)["interval"]
+    cs = BettingCS(lo=-1, hi=1)
+    for v in x:
+        cs.update(v)
+    b = cs.interval
+    assert (a[1] - a[0]) < 0.8 * (b[1] - b[0])
