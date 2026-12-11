@@ -121,3 +121,40 @@ def test_bet_log_eprocess():
     sharp = (rng.random(3000) < np.minimum(q + 0.06, 0.99)).astype(float)
     r = bet_log_eprocess(sharp, q)
     assert r["rejected_at_alpha"] and r["delta_posterior_mean"] > 0
+
+
+def test_kelly_fractions_known_cases():
+    from ladder_holdout.eprocess import kelly_fractions
+
+    # single favourable outcome at even odds with belief 0.6: classic f* = 2p - 1 = 0.2 (other side unattractive)
+    b = kelly_fractions([0.6, 0.4], [2.0, 2.0])
+    assert b == pytest.approx([0.2, 0.0])
+    # no edge anywhere: bet nothing
+    assert kelly_fractions([0.5, 0.3, 0.2], [1.9, 3.2, 4.8]).sum() == 0.0
+    # belief equals fair odds with no margin: betting everything proportionally is optimal and riskless in log terms
+    b = kelly_fractions([0.5, 0.5], [2.0, 2.0])
+    assert b.sum() <= 1.0 + 1e-12
+
+
+def test_kelly_eprocess_valid_under_fair_book_and_finds_real_value():
+    from ladder_holdout.eprocess import KellyWealthEProcess
+
+    rng = np.random.default_rng(9)
+    rej = 0
+    for _ in range(60):
+        q = _market(400, rng)
+        y = _draw(q, rng)
+        odds = 1 / (q * 1.04)  # every bet has negative expected value: the null holds
+        p = np.exp(np.log(q) + rng.normal(0, 0.5, q.shape))
+        p /= p.sum(1, keepdims=True)
+        k = KellyWealthEProcess()
+        k.run(p, y, odds)
+        rej += k.rejected
+    assert rej / 60 <= 0.1
+    truth = _market(3000, rng)
+    book = np.exp(np.log(truth) + rng.normal(0, 0.35, truth.shape))
+    book /= book.sum(1, keepdims=True)
+    y = _draw(truth, rng)
+    k = KellyWealthEProcess()
+    k.run(truth, y, 1 / (book * 1.03))
+    assert k.rejected and k.summary()["best_bettor"]["log_wealth"] > 3

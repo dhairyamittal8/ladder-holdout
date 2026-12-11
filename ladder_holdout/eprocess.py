@@ -255,6 +255,102 @@ class MarketEProcess:
         }
 
 
+# ---------------------------------------------------------------- can a bettor actually make money? (margin included)
+
+
+def kelly_fractions(belief, odds) -> np.ndarray:
+    """Growth-optimal stakes (fractions of wealth) on mutually exclusive outcomes at decimal odds, cash kept aside.
+
+    Classic exact solution (Kelly 1956; Smoczynski and Tomkins 2010): back outcomes in order of expected return
+    belief * odds while it exceeds the reserve rate R = (1 - sum of backed beliefs) / (1 - sum of backed 1/odds).
+    """
+    r = np.asarray(belief, dtype=float)
+    o = np.asarray(odds, dtype=float)
+    order = np.argsort(-(r * o))
+    backed: list[int] = []
+    R = 1.0
+    for k in order:
+        if r[k] * o[k] <= R:
+            break
+        cand = backed + [k]
+        den = 1.0 - (1.0 / o[cand]).sum()
+        R_new = (1.0 - r[cand].sum()) / den if den > 0 else 0.0
+        backed = cand
+        R = R_new
+        if den <= 0:
+            break
+    b = np.zeros_like(r)
+    for k in backed:
+        b[k] = max(r[k] - R / o[k], 0.0)
+    return b
+
+
+@dataclass
+class KellyWealthEProcess:
+    """Anytime-valid test of "this model can make money at the odds actually on offer" (margin included).
+
+    Null: at every event, no outcome has positive expected value at the quoted odds, i.e. q_k * odds_k <= 1 for
+    the true probabilities q. Under that null the wealth of any bettor who stakes a fraction of current wealth
+    chosen before the outcome is a nonnegative supermartingale, so Ville's inequality applies to the mixture over
+    bettors below. The bettors stake Kelly fractions (scaled by `kelly_scale`) for beliefs
+    lam * p_model + (1 - lam) * q_ref, mixed uniformly over (lam, scale).
+
+    Unlike MarketEProcess (information beyond the fair market), this one has to beat the bookmaker's margin, which
+    is what matters to anyone who would bet. It is the stricter of the two.
+    """
+
+    alpha: float = 0.05
+    lambdas: np.ndarray = field(default_factory=lambda: np.linspace(0.1, 1.0, 10))
+    kelly_scale: tuple = (0.25, 0.5, 1.0)
+    reference: str = "multiplicative"
+
+    def __post_init__(self) -> None:
+        self._grid = [(float(l), float(c)) for l in np.asarray(self.lambdas, float) for c in self.kelly_scale]
+        self._logw = np.zeros(len(self._grid))
+        self.t = 0
+        self.log_e = 0.0
+        self.max_log_e = 0.0
+        self.path: list[float] = []
+
+    def update(self, p_model, y: int, odds) -> float:
+        p = _check_probs(p_model)
+        o = np.asarray(odds, dtype=float)
+        q = devig(o, self.reference)
+        y = int(y)
+        cache: dict[float, tuple[float, float]] = {}
+        for j, (lam, c) in enumerate(self._grid):
+            if lam not in cache:
+                b = kelly_fractions(lam * p + (1 - lam) * q, o)
+                cache[lam] = (float(b.sum()), float(b[y] * o[y]))
+            staked, payout = cache[lam]
+            self._logw[j] += math.log(max(1.0 - c * staked + c * payout, 1e-300))
+        self.t += 1
+        self.log_e = float(logsumexp(self._logw) - math.log(len(self._grid)))
+        self.max_log_e = max(self.max_log_e, self.log_e)
+        self.path.append(self.log_e)
+        return self.log_e
+
+    def run(self, p_model, y, odds) -> np.ndarray:
+        p_model, odds = np.asarray(p_model, float), np.asarray(odds, float)
+        for i in range(len(y)):
+            self.update(p_model[i], y[i], odds[i])
+        return np.asarray(self.path)
+
+    @property
+    def rejected(self) -> bool:
+        return self.max_log_e >= math.log(1.0 / self.alpha)
+
+    @property
+    def anytime_p(self) -> float:
+        return min(1.0, math.exp(-self.max_log_e))
+
+    def summary(self) -> dict:
+        best = int(np.argmax(self._logw))
+        return {"events": self.t, "log_e": self.log_e, "max_log_e": self.max_log_e, "anytime_p": self.anytime_p,
+                "rejected_at_alpha": self.rejected, "best_bettor": {"lambda": self._grid[best][0], "kelly_scale": self._grid[best][1],
+                                                                    "log_wealth": float(self._logw[best])}}
+
+
 # ---------------------------------------------------------------- bet-log e-process
 
 
