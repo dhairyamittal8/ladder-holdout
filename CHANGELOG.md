@@ -16,6 +16,8 @@ Anytime-valid, tamper-evident proof of edge on top of the Ladder holdout.
 - `ThresholdoutHoldout` (Dwork et al. 2015) with the same commitment and log as the Ladder.
 - Known-truth league simulator (`simulate.py`) and experiments: peeking and margin choice, power, drifting margin, agent search over 200 ideas, Thresholdout vs Ladder, a real 5,040-bet record, a real-football battery (offline smoke mode), proof-of-edge demo with four cheats.
 - Fix during development: the betting CS no longer rounds its endpoints inward.
+- Ledger hardening after review: `commit(..., odds=/market_probs=)` locks the market price into the hashed chain before the event, and settlement must use it (`--require-committed-prices` demands it everywhere); the "finished but never settled" check uses the latest settled start time and the verifier's own clock (`as_of`, default now on the command line) instead of the unhashed `issued_at`; `verify_certificate` returns INVALID with a reason on any malformed certificate instead of raising; `settle` needs both or neither of `probs` and `nonce_hex` and checks the outcome and price shapes.
+- The betting CS flags an empty running intersection (`empty`, `gain_cs_no_constant_mean`) and keeps the last non-empty interval; `referee` rejects an unknown null name and fewer than two events; `bet_log_eprocess` rejects an empty record; `MarketEProcess.run` accepts an empty batch.
 
 ## 0.3.1
 - Event-clustered bootstrap intervals for the Kalshi calibration table and the holdout difference; README claims hedged accordingly (no bin shows a gap distinguishable from zero).

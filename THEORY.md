@@ -59,6 +59,8 @@ For each member θ the per-event log-loss gain is d_t(θ) = log p_t(y_t) − log
 
 **Proof.** The claim is false only if some member θ0 has mean gain ≤ 0. It is then reported only if θ0's CS excludes its own true mean, which has probability at most α. ∎
 
+**What "mean" means here.** The coverage guarantee is for a gain whose conditional mean is the same at every event. If the model's advantage changes over time (it learns, or the market adapts), there is no single mean to cover, and the running intersection of the intervals can even come up empty. The code then sets a flag (`empty` on `BettingCS`, `gain_cs_no_constant_mean` in the referee, ledger and certificate) and keeps the last non-empty interval, which contains the empty set and so claims nothing new. Read that flag as "no constant gain fits these data". For questions about a changing edge, use the information e-process (sections 1 to 3), which is valid for any pattern of conditional means, or the change detector in section 9.
+
 ## 6. Many models at once: false discovery rate
 
 A board receives models j = 1, 2, ... over time, each with its own null H_j and evidence. R is the number of certified models and V the number of certified true nulls; FDR = E[V / max(R, 1)].
@@ -97,6 +99,12 @@ Everything above needs p_t to be fixed before y_t. The ledger publishes c_t = SH
 **Claim.** If SHA-256 is collision resistant, a producer cannot reveal a forecast different from the one committed, except with negligible probability; and because the nonce is 128 random bits, the commitment reveals nothing useful about p_t before the event.
 
 The certificate check also recomputes the e-value in canonical order (kick-off time, then id), rejects events with no commitment or a commitment after kick-off, and rejects finished events left unsettled. These close the remaining ways to inflate the running maximum: reordering events and dropping losing events after the fact. A producer who skips an event *before* it starts is allowed; section 1 shows that skipping by a predictable rule keeps validity.
+
+**The verifier's clock.** "Finished but never settled" needs a reference time. The certificate's `issued_at` is written by the producer and is not hashed, so it could be backdated to keep a losing event inside its grace period. The check therefore uses the latest of `issued_at`, the latest start time of any settled event (the producer was demonstrably active then), and the verifier's own clock when given (`as_of`; the command line uses the current time by default). Backdating then hides nothing that the verifier's clock can see.
+
+**The market price.** The information test is only as honest as the odds it is scored against. Odds written at settlement are written after the result, so a producer could pick a worse closing line from some other bookmaker to flatter the model. `commit(..., odds=...)` or `market_probs=...` puts the price into the hashed commit entry before the event; settlement must then use exactly that price, and the verifier rejects a settlement that states a different one. `recomputed["committed_prices"]` counts the events whose price was locked in this way, and `require_committed_prices=True` (`--require-committed-prices`) demands it for every event. Prices given only at settlement are a claim to check against an outside archive of closing odds.
+
+**Malformed input.** The verifier treats the certificate as hostile: any missing field, wrong type, out-of-range outcome or unparseable timestamp makes it INVALID with the reason, never a crash.
 
 ## 8. Where is the edge? (`edge_map`)
 

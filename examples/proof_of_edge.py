@@ -58,20 +58,21 @@ def main() -> None:
     rows_per_round = 10
     for i in range(len(y)):
         kickoff = T0 + timedelta(days=7 * (i // rows_per_round), minutes=i % rows_per_round)
-        led.commit(f"m{i:04d}", model[i], starts_at=iso(kickoff), committed_at=iso(kickoff - timedelta(hours=20)))
+        # the price is locked in with the forecast, so it cannot be swapped for a worse one after the result
+        led.commit(f"m{i:04d}", model[i], starts_at=iso(kickoff), committed_at=iso(kickoff - timedelta(hours=20)), odds=odds[i])
         if i % rows_per_round == rows_per_round - 1:
             # once a week, publish the head somewhere with its own clock (here we only record where)
             led.note_anchor("git push of ledger head (simulated)", at=iso(kickoff - timedelta(hours=19)))
     first_reject = None
     for i in range(len(y)):
-        led.settle(f"m{i:04d}", int(y[i]), odds=odds[i])
+        led.settle(f"m{i:04d}", int(y[i]))
         if first_reject is None and led.ep.rejected:
             first_reject = i + 1
 
     cert = led.certificate(issued_at=iso(T0 + timedelta(days=400)))
     OUT.mkdir(exist_ok=True)
     (OUT / "certificate.json").write_text(json.dumps(cert))
-    v = verify_certificate(cert, require_anchors=True)
+    v = verify_certificate(cert, require_anchors=True, require_committed_prices=True)
     print(v.text())
     print(f"  evidence first reached e = 20 after {first_reject} of {len(y)} matches" if first_reject else "  never reached e = 20")
     print(f"  certificate written to {OUT / 'certificate.json'}\n")
@@ -101,6 +102,12 @@ def main() -> None:
     v4 = verify_certificate(rehash(bad))
     print(f"  still {'VALID' if v4.ok else 'INVALID'}, but the verifier re-sorts by kick-off: max log e {v4.recomputed['max_log_e']:.3f},"
           f" same as the honest file ({v.recomputed['max_log_e']:.3f})")
+
+    print("Cheat 5: after the results, score the model against a softer market price, then rebuild every hash")
+    bad = copy.deepcopy(cert)
+    s = next(e for e in bad["entries"] if e["kind"] == "settle")
+    s["odds"] = [o * 1.3 for o in odds[int(s["event_id"][1:])]]
+    show(verify_certificate(rehash(bad)))
 
 
 if __name__ == "__main__":

@@ -2,7 +2,7 @@
 
 **A referee for "my model beats the market" claims that cannot be fooled by peeking, by trying many models, by choosing how to strip the bookmaker's margin, or by quietly deleting the losses.**
 
-Version 0.4 adds an anytime-valid, tamper-evident proof-of-edge system on top of the original Ladder holdout oracle (still here, described in the second half). Everything is numpy-only, free, and tested (133 tests, CI on Python 3.10 and 3.12). Every validity claim is proved in [THEORY.md](THEORY.md).
+Version 0.4 adds an anytime-valid, tamper-evident proof-of-edge system on top of the original Ladder holdout oracle (still here, described in the second half). Everything is numpy-only, free, and tested (152 tests, CI on Python 3.10 and 3.12). Every validity claim is proved in [THEORY.md](THEORY.md).
 
 ## In plain English
 
@@ -28,9 +28,9 @@ It does not find edges and it is not betting advice. Its job is to tell you chea
 
 ```bash
 pip install -e ".[dev]"
-pytest -q                                          # 133 tests
+pytest -q                                          # 152 tests
 python examples/tour.py                            # the v0.4 API in one page: referee, leaderboard, edge map, detector
-python examples/proof_of_edge.py                   # lock forecasts, settle, certify, then try 4 ways to cheat
+python examples/proof_of_edge.py                   # lock forecasts and odds, settle, certify, then try 5 ways to cheat
 ladder-holdout verify examples/out/certificate.json --require-anchors
 python examples/make_demo_csv.py                   # a simulated sharp model, in the CSV format below
 ladder-holdout referee examples/out/demo_forecasts.csv
@@ -208,7 +208,7 @@ The closing price was well calibrated on exactly the bets this model chose, so t
 
 Sliced by price (`experiments/real_bet_slices.py`, `results/real_bet_slices.json`), no slice wins more often than the close says: ROI runs from -4.4% on odds below 2 to -28.6% on odds of 5 and above, the final e-values are all below 0.08, and e-BH certifies nothing. The favourites slice is the instructive one. Its evidence touched e = 18.7 at one point, just short of 20, before falling back to 0.07; someone checking five slices after every bet, at the single-test bar, came close to announcing an edge on favourites that the full record shows is not there.
 
-### 5. Proof of edge, and four ways to cheat it
+### 5. Proof of edge, and five ways to cheat it
 
 `python examples/proof_of_edge.py` (simulated league, 1,140 matches, model twice as sharp as the bookmaker):
 
@@ -223,9 +223,11 @@ Cheat 3: delete only the result of a losing match, keep its commitment
   INVALID certificate: problem: 1 committed event(s) finished but never settled, e.g. ['m0018']
 Cheat 4: reorder the results so the evidence peaks earlier, then rebuild every hash
   still VALID, but the verifier re-sorts by kick-off: max log e 3.796, same as the honest file (3.796)
+Cheat 5: after the results, score the model against a softer market price, then rebuild every hash
+  INVALID certificate: problem: event m0000: settled at a different price from the one locked in at commit time
 ```
 
-Cheat 2 is caught here because the cheater kept the old anchor records. A careful cheater would rewrite those too, and then only checking the published anchors catches it: `ladder-holdout verify` lists every anchor head with where and when it was published, and `--require-anchors` fails any forecast not anchored before its event. That is the honest boundary of what a self-produced file can prove.
+The odds are locked in with each forecast (`commit(..., odds=...)`), so cheat 5 fails at the commitment; a ledger that writes odds only at settlement is flagged by `--require-committed-prices`. Cheat 2 is caught here because the cheater kept the old anchor records. A careful cheater would rewrite those too, and then only checking the published anchors catches it: `ladder-holdout verify` lists every anchor head with where and when it was published, and `--require-anchors` fails any forecast not anchored before its event. That is the honest boundary of what a self-produced file can prove.
 
 ![Evidence paths](figures/evidence_paths.png)
 
@@ -241,7 +243,7 @@ Cheat 2 is caught here because the cheater kept the old anchor records. A carefu
 
 **Accuracy: confidence sequences for the log-loss gain.** Two intervals that hold at every time simultaneously: an exact one for bounded observations (hedged-capital betting CS, Waudby-Smith and Ramdas, 2024, with a predictable plug-in bet and endpoints rounded outward), and an asymptotic one from a Gaussian mixture (time-uniform central limit theory, Waudby-Smith, Arnold, Wu, Wang and Ramdas, 2024), which is much tighter but only valid as n grows. Diebold-Mariano with Newey-West variance and the Harvey-Leybourne-Newbold correction is reported for reference, labelled as a fixed-sample test.
 
-**Precommitment ledger.** `PrecommitLedger.commit()` publishes SHA-256(event id, probabilities, 16-byte random nonce) before the event; nothing about the forecast leaks. `settle()` reveals forecast and nonce with the odds and result. Every entry is hash-chained. `verify_certificate()` recomputes from the file alone: chain integrity, one commitment per event and before its start, digest match on every reveal, no finished event left unsettled, anchors consistent with the chain, and the e-value and confidence sequence recomputed in canonical order (kick-off time, then id) so the producer cannot reorder events to inflate the running maximum. Because the evidence is a test martingale, the producer may retrain or switch models between events as often as they like, and may skip events, as long as the decision is made before the outcome; none of that inflates the false-alarm rate.
+**Precommitment ledger.** `PrecommitLedger.commit()` publishes SHA-256(event id, probabilities, 16-byte random nonce) before the event; nothing about the forecast leaks. `settle()` reveals forecast and nonce with the odds and result. Every entry is hash-chained. `verify_certificate()` recomputes from the file alone: chain integrity, one commitment per event and before its start, digest match on every reveal, no finished event left unsettled (judged by the verifier's own clock, so a backdated issue date hides nothing), prices locked in at commit time used unchanged, anchors consistent with the chain, and the e-value and confidence sequence recomputed in canonical order (kick-off time, then id) so the producer cannot reorder events to inflate the running maximum. Because the evidence is a test martingale, the producer may retrain or switch models between events as often as they like, and may skip events, as long as the decision is made before the outcome; none of that inflates the false-alarm rate.
 
 **Batch tools for a finished backtest** (`inference.py`, `calibration.py`, `sharpe.py`): stationary bootstrap (Politis and Romano) with automatic block length (Politis and White, corrected by Patton, Politis and White); White's Reality Check and Hansen's SPA test (consistent, lower, upper p-values) for "is the best of M models really better than the benchmark?"; the Hansen, Lunde and Nason model confidence set; the CORP decomposition of Brier or log score into miscalibration, discrimination and uncertainty via isotonic regression (Dimitriadis, Gneiting and Jordan, 2021) with a resampling calibration test; probabilistic and deflated Sharpe ratios, minimum track record length and the probability of backtest overfitting by combinatorially symmetric cross-validation (Bailey and López de Prado). The special functions (normal, Student t, chi-square, incomplete beta) are implemented in `_special.py` and checked against scipy in the tests.
 
@@ -267,6 +269,8 @@ The pieces are established statistics, cited above. Closely related work: Choe a
 - The margin-robust null covers the de-vig families you give it (power, Shin, or both), with one member for the whole record or, with `max_changes=C`, a member that may switch up to C times. A bias that drifts more often than that, or depends on the match in a way none of the families describes, is outside the null, and the test could then reject because of the bookmaker, not the model. Each allowed switch costs power (section 2b).
 - The profit test uses the quoted odds and ignores limits, stake caps, account restrictions and odds moving after the forecast. Real profit is harder than this test.
 - The exact confidence sequence for the accuracy gain is valid for any distribution but wide; the asymptotic one is tight but only valid as n grows.
+- Odds supplied at settlement are written after the result. Lock the price in with `commit(..., odds=...)` (or the `odds_<k>` columns in a commit CSV) so it is hashed before the event, and verify with `--require-committed-prices`; otherwise check the odds against an outside archive.
+- The exact confidence sequence covers a gain that stays the same over time. If the advantage drifts, the interval is the last one consistent with a constant gain and `gain_cs_no_constant_mean` is set; use the information e-process or the change detector for a changing edge.
 - A certificate proves the forecasts were fixed relative to its anchors. It cannot prove the producer did not run several ledgers and publish only the best one: register the ledger's first hash publicly before starting, or divide the e-value by the number of ledgers.
 - Simulated results depend on the simulator's assumptions (Poisson goals, log-noise markets). The real-data results use one simple model and public closing odds; they do not show that no edge exists anywhere.
 

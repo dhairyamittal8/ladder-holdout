@@ -49,12 +49,16 @@ def referee(model, outcomes, odds=None, market_probs=None, alpha: float = 0.05, 
         raise ValueError("model must be (n, K) and outcomes length n")
     if (odds is None) == (market_probs is None):
         raise ValueError("give exactly one of odds or market_probs")
+    if len(y) < 2:
+        raise ValueError("need at least two events")
+    families = {"point": NullFamily.point, "power": NullFamily.power, "shin": NullFamily.shin, "robust": NullFamily.robust}
+    if null not in families:
+        raise ValueError(f"unknown null {null!r}; choose one of {sorted(families)}")
     p = p / p.sum(axis=1, keepdims=True)
     if odds is not None:
         o = np.asarray(odds, dtype=float)
         q = devig(o, "multiplicative")
-        fam = {"point": NullFamily.point(), "power": NullFamily.power(), "shin": NullFamily.shin(),
-               "robust": NullFamily.robust()}[null]
+        fam = families[null]()
     else:
         o = None
         q = np.asarray(market_probs, dtype=float)
@@ -92,6 +96,7 @@ def referee(model, outcomes, odds=None, market_probs=None, alpha: float = 0.05, 
         "gain_log_loss": float((ll_market - ll_model).mean()),
         "gain_cs_log_loss": [lo * m, hi * m],
         "gain_cs_log_loss_note": "exact for any data distribution (bounded via clip_p), conservative",
+        "gain_cs_no_constant_mean": cs.empty,
         "gain_asymptotic_cs_log_loss": list(acs["interval"]),
         "gain_asymptotic_cs_note": "time-uniform CLT (Waudby-Smith et al. 2024): tighter, valid as n grows",
         "dm_stat": dm.stat,

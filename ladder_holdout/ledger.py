@@ -106,45 +106,72 @@ class PrecommitLedger:
         self.entries.append(entry)
         return entry
 
-    def commit(self, event_id: str, probs, *, starts_at: str, committed_at: str | None = None, nonce: bytes | None = None) -> Receipt:
-        """Lock in a forecast before the event starts. Publish the returned digest; keep the nonce private."""
+    def commit(self, event_id: str, probs, *, starts_at: str, committed_at: str | None = None, nonce: bytes | None = None,
+               odds=None, market_probs=None) -> Receipt:
+        """Lock in a forecast before the event starts. Publish the returned digest; keep the nonce private.
+
+        Optionally lock in the market price too (`odds` or `market_probs`, taken before the event). The price is then
+        part of the hashed chain from the start, so it cannot be chosen after the result is known; settle() must use
+        it. Prices given only at settle time are a claim about the past that a verifier has to check elsewhere."""
         event_id = str(event_id)
         if event_id in self._commits:
             raise ValueError(f"event {event_id!r} already has a commitment; one forecast per event")
         p = np.asarray(probs, dtype=float)
         if p.ndim != 1 or len(p) < 2 or p.min() < 0 or not math.isclose(p.sum(), 1.0, abs_tol=1e-6):
             raise ValueError("probs must be a probability vector over at least two outcomes")
+        if odds is not None and market_probs is not None:
+            raise ValueError("give at most one of odds or market_probs")
+        price = _check_price(len(p), odds, market_probs)
         committed_at = committed_at or _now()
         if _ts(committed_at) >= _ts(starts_at):
             raise ValueError("a forecast must be committed before the event starts")
         nonce_hex = (nonce or secrets.token_bytes(16)).hex()
         d = forecast_digest(event_id, p, nonce_hex)
         self._secret[event_id] = ([float(x) for x in p], nonce_hex)
-        self._commits[event_id] = self._append({"kind": "commit", "event_id": event_id, "digest": d, "committed_at": committed_at, "starts_at": starts_at})
+        body = {"kind": "commit", "event_id": event_id, "digest": d, "committed_at": committed_at, "starts_at": starts_at}
+        body.update(price)
+        self._commits[event_id] = self._append(body)
         return Receipt(event_id, d, nonce_hex)
 
     def settle(self, event_id: str, outcome: int, *, odds=None, market_probs=None, probs=None, nonce_hex: str | None = None) -> dict:
-        """Reveal a committed forecast, attach the market and the result, and score it."""
+        """Reveal a committed forecast, attach the market and the result, and score it.
+
+        If the commitment locked in a price, leave odds/market_probs out (or repeat the same values)."""
         event_id = str(event_id)
         if event_id not in self._commits:
             raise ValueError(f"no commitment for event {event_id!r}")
         if event_id in self._settled:
             raise ValueError(f"event {event_id!r} is already settled")
-        if probs is None or nonce_hex is None:
+        if (probs is None) != (nonce_hex is None):
+            raise ValueError("give both probs and nonce_hex (to reveal a forecast made elsewhere) or neither")
+        if probs is None:
+            if event_id not in self._secret:
+                raise ValueError(f"the forecast and nonce for {event_id!r} are not in this ledger; pass probs= and nonce_hex=")
             probs, nonce_hex = self._secret[event_id]
         probs = [float(x) for x in probs]
         if forecast_digest(event_id, probs, nonce_hex) != self._commits[event_id]["digest"]:
             raise ValueError("revealed forecast does not match its commitment")
-        if (odds is None) == (market_probs is None):
-            raise ValueError("give exactly one of odds or market_probs")
+        k = len(probs)
+        if not 0 <= int(outcome) < k:
+            raise ValueError(f"outcome must be an index in 0..{k - 1}")
+        c = self._commits[event_id]
+        committed = {key: c[key] for key in ("odds", "market_probs") if key in c}
         body = {"kind": "settle", "event_id": event_id, "probs": probs, "nonce": nonce_hex, "outcome": int(outcome)}
-        if odds is not None:
-            body["odds"] = [float(x) for x in odds]
-            q = devig(np.asarray(body["odds"]), self.ep.reference)
-            self.ep.update(probs, outcome, odds=np.asarray(body["odds"]))
+        if committed:
+            given = _check_price(k, odds, market_probs) if (odds is not None or market_probs is not None) else None
+            if given is not None and given != committed:
+                raise ValueError("this event's price was locked in at commit time; settle with the same price or none")
+            price = committed
         else:
-            body["market_probs"] = [float(x) for x in market_probs]
-            q = np.asarray(body["market_probs"])
+            if (odds is None) == (market_probs is None):
+                raise ValueError("give exactly one of odds or market_probs")
+            price = _check_price(k, odds, market_probs)
+            body.update(price)
+        if "odds" in price:
+            q = devig(np.asarray(price["odds"]), self.ep.reference)
+            self.ep.update(probs, outcome, odds=np.asarray(price["odds"]))
+        else:
+            q = np.asarray(price["market_probs"])
             self.ep.update(probs, outcome, market_probs=q)
         self.cs.update(scaled_gain(probs, q, int(outcome), self.clip_p))
         self._settled.add(event_id)
@@ -162,9 +189,16 @@ class PrecommitLedger:
         lo, hi = self.cs.interval
         m = -math.log(self.clip_p)
         s.update({"gain_cs_log_loss": [lo * m, hi * m], "pending": len(self._commits) - len(self._settled)})
+        if self.cs.empty:
+            s["gain_cs_no_constant_mean"] = True
         return s
 
     def certificate(self, issued_at: str | None = None) -> dict:
+        """The public chain plus the producer's own summary under "claimed".
+
+        "claimed" is scored in the order events were settled; verify_certificate() rescores in canonical order (start
+        time, then id). The final e-value is the same either way, but the running maximum and the interval can differ,
+        so quote the verifier's numbers, not the claim. `issued_at` is informational and not hashed."""
         return {"version": CERT_VERSION, "model": self.model_name, "issued_at": issued_at or _now(), "head": self.head,
                 "entries": [dict(e) for e in self.entries], "claimed": self.summary()}
 
@@ -221,6 +255,21 @@ class PrecommitLedger:
         return led
 
 
+def _check_price(k: int, odds, market_probs) -> dict:
+    """Validate a market price for a k-outcome event and return it as a ledger field ({} when none is given)."""
+    if odds is not None:
+        o = [float(x) for x in odds]
+        if len(o) != k or not all(math.isfinite(x) and x > 1.0 for x in o):
+            raise ValueError(f"odds must be {k} finite decimal odds above 1")
+        return {"odds": o}
+    if market_probs is not None:
+        q = [float(x) for x in market_probs]
+        if len(q) != k or min(q) < 0 or not math.isclose(sum(q), 1.0, abs_tol=1e-6):
+            raise ValueError(f"market_probs must be a probability vector over {k} outcomes")
+        return {"market_probs": q}
+    return {}
+
+
 def _atomic_write(path, obj) -> None:
     import os
     import tempfile
@@ -249,22 +298,43 @@ class Verification:
         return "\n".join(lines)
 
 
-def verify_certificate(cert: dict, grace: timedelta = timedelta(days=3), require_anchors: bool = False) -> Verification:
+def verify_certificate(cert: dict, grace: timedelta = timedelta(days=3), require_anchors: bool = False,
+                       as_of: str | None = None, require_committed_prices: bool = False) -> Verification:
     """Recompute a proof-of-edge certificate from its entries alone.
 
     Checks: hash chain; a single genesis; one commit per event, made before the event starts; every settlement
-    matches its commitment's digest; every event that started more than `grace` before issue is settled (no
-    silently dropped losers). The e-value and interval are recomputed with settlements in canonical order
-    (event start time, then event id), so the producer cannot reorder events to inflate the running maximum.
+    matches its commitment's digest; a price locked in at commit time is the one used at settlement; every event that
+    started more than `grace` before the reference time is settled (no silently dropped losers). The e-value and
+    interval are recomputed with settlements in canonical order (event start time, then event id), so the producer
+    cannot reorder events to inflate the running maximum. A malformed or tampered certificate is reported INVALID with
+    the reason; it never raises.
+
+    The reference time for "finished but never settled" is the latest of: the certificate's `issued_at`, the latest
+    start time among settled events (the producer was clearly active then), and `as_of` if the verifier gives one.
+    `issued_at` is not part of the hashed chain, so a producer could backdate it to hide a loser; pass
+    as_of=<your own clock> (the command line does this by default) to rule that out.
 
     Timestamps written by the producer are claims. A commitment counts as *anchored* when a later anchor entry
     names a head published (at its stated place and time) before the event started; whoever checks the anchors at
     their stated places can then trust the commitment's timing without trusting the producer.
     `recomputed["anchors"]` lists what to check and `recomputed["anchored_commits"]` counts the anchored commitments.
-    With require_anchors=True every settled commitment must be anchored.
+    With require_anchors=True every settled commitment must be anchored. `recomputed["committed_prices"]` counts the
+    settled events whose market price was locked in at commit time; with require_committed_prices=True every settled
+    event must have one (otherwise the odds were written after the result and must be checked against an outside source).
     """
+    try:
+        return _verify(cert, grace, require_anchors, as_of, require_committed_prices)
+    except (KeyError, TypeError, ValueError, IndexError, AttributeError, OverflowError) as exc:
+        return Verification(False, [f"malformed certificate: {type(exc).__name__}: {exc}"], {})
+
+
+def _verify(cert, grace, require_anchors, as_of, require_committed_prices) -> Verification:
+    if not isinstance(cert, dict):
+        raise TypeError("certificate must be a JSON object")
     problems: list[str] = []
     entries = cert.get("entries", [])
+    if not isinstance(entries, list):
+        raise TypeError("entries must be a list")
     head = GENESIS
     for k, e in enumerate(entries):
         body = {key: v for key, v in e.items() if key != "hash"}
@@ -299,15 +369,41 @@ def verify_certificate(cert: dict, grace: timedelta = timedelta(days=3), require
                 continue
             if forecast_digest(eid, e["probs"], e["nonce"]) != commits[eid]["digest"]:
                 problems.append(f"event {eid}: revealed forecast does not match commitment")
-            settles[eid] = e
+                continue
+            k = len(e["probs"])
+            if not isinstance(e.get("outcome"), int) or not 0 <= e["outcome"] < k:
+                problems.append(f"event {eid}: outcome {e.get('outcome')!r} is not an index in 0..{k - 1}")
+                continue
+            c = commits[eid]
+            locked = {key: c[key] for key in ("odds", "market_probs") if key in c}
+            stated = {key: e[key] for key in ("odds", "market_probs") if key in e}
+            if locked and stated and stated != locked:
+                problems.append(f"event {eid}: settled at a different price from the one locked in at commit time")
+                continue
+            price = locked or stated
+            if len(price) != 1:
+                problems.append(f"event {eid}: settlement needs exactly one of odds or market_probs")
+                continue
+            try:
+                _check_price(k, price.get("odds"), price.get("market_probs"))
+            except ValueError as exc:
+                problems.append(f"event {eid}: {exc}")
+                continue
+            settles[eid] = dict(e, _price=price, _locked=bool(locked))
         elif kind == "anchor":
             if e.get("anchored_head") != e.get("prev"):
                 problems.append(f"anchor at entry {e.get('i')}: anchored head is not the chain head at that point")
             anchors.append(e)
         else:
             problems.append(f"unknown entry kind {kind!r}")
-    issued = _ts(cert.get("issued_at", _now()))
-    missing = [eid for eid, c in commits.items() if eid not in settles and _ts(c["starts_at"]) + grace < issued]
+    refs = [_ts(cert["issued_at"])] if cert.get("issued_at") else []
+    refs += [_ts(commits[eid]["starts_at"]) for eid in settles]
+    if as_of is not None:
+        refs.append(_ts(as_of))
+    if not refs:
+        refs.append(_ts(_now()))
+    ref = max(refs)
+    missing = [eid for eid, c in commits.items() if eid not in settles and _ts(c["starts_at"]) + grace < ref]
     if missing:
         problems.append(f"{len(missing)} committed event(s) finished but never settled, e.g. {missing[:3]}")
     ep = MarketEProcess(alpha=g["alpha"], null=null, max_changes=int(g.get("max_changes", 0)))
@@ -315,18 +411,23 @@ def verify_certificate(cert: dict, grace: timedelta = timedelta(days=3), require
     order = sorted(settles, key=lambda eid: (_ts(commits[eid]["starts_at"]), eid))
     for eid in order:
         e = settles[eid]
-        if "odds" in e:
-            ep.update(e["probs"], e["outcome"], odds=np.asarray(e["odds"]))
-            q = devig(np.asarray(e["odds"]), ep.reference)
+        price = e["_price"]
+        if "odds" in price:
+            ep.update(e["probs"], e["outcome"], odds=np.asarray(price["odds"]))
+            q = devig(np.asarray(price["odds"]), ep.reference)
         else:
-            q = np.asarray(e["market_probs"])
+            q = np.asarray(price["market_probs"])
             ep.update(e["probs"], e["outcome"], market_probs=q)
         cs.update(scaled_gain(e["probs"], q, int(e["outcome"]), g["clip_p"]))
     rec = ep.summary()
     m = -math.log(g["clip_p"])
     lo, hi = cs.interval
     rec["gain_cs_log_loss"] = [lo * m, hi * m]
+    if cs.empty:
+        rec["gain_cs_no_constant_mean"] = True
     rec["pending"] = len(commits) - len(settles)
+    rec["checked_as_of"] = ref.isoformat()
+    rec["committed_prices"] = sum(1 for e in settles.values() if e["_locked"])
 
     def anchored(c: dict) -> bool:
         return any(a["i"] > c["i"] and _ts(a["at"]) <= _ts(c["starts_at"]) for a in anchors)
@@ -336,4 +437,6 @@ def verify_certificate(cert: dict, grace: timedelta = timedelta(days=3), require
     rec["anchors"] = [{"head": a["anchored_head"], "where": a["where"], "at": a["at"]} for a in anchors]
     if require_anchors and unanchored:
         problems.append(f"{len(unanchored)} settled commitment(s) not anchored before their event started, e.g. {unanchored[:3]}")
+    if require_committed_prices and rec["committed_prices"] < len(settles):
+        problems.append(f"{len(settles) - rec['committed_prices']} settled event(s) have odds written only at settlement")
     return Verification(not problems, problems, rec)

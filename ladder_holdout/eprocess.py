@@ -248,10 +248,12 @@ class MarketEProcess:
 
     def run(self, p_model, y, odds=None, market_probs=None, periods=None) -> np.ndarray:
         """Feed a whole sequence (in time order). Returns the log e-value path. `periods`: see update()."""
-        p = _check_probs(p_model)
-        y = np.asarray(y, dtype=int)
         if (odds is None) == (market_probs is None):
             raise ValueError("give exactly one of odds or market_probs")
+        y = np.asarray(y, dtype=int)
+        if y.size == 0:
+            return np.asarray(self.path)
+        p = _check_probs(p_model)
         if p.ndim != 2 or len(y) != len(p) or y.min() < 0 or y.max() >= p.shape[1]:
             raise ValueError("need (n, K) model probabilities and n outcomes in range")
         n, idx = len(y), np.arange(len(y))
@@ -458,6 +460,8 @@ def bet_log_eprocess(won, close_prob, deltas=None, one_sided: bool = True, alpha
     """
     w = np.asarray(won, dtype=float)
     q = np.asarray(close_prob, dtype=float)
+    if w.size == 0:
+        raise ValueError("need at least one bet")
     if len(w) != len(q) or not np.isin(w, (0.0, 1.0)).all() or (q <= 0).any() or (q >= 1).any():
         raise ValueError("need 0/1 outcomes and close_prob strictly inside (0, 1), equal length")
     if deltas is None:
@@ -493,6 +497,10 @@ class BettingCS:
     Observations must lie in [lo, hi]. After every update, `interval` holds a (1 - alpha) interval that covers the
     true mean simultaneously for all times with probability >= 1 - alpha (Waudby-Smith and Ramdas 2023, Thm. 3,
     with the predictable plug-in bet and c = 1/2). Running intersection is used, which keeps validity.
+
+    The guarantee is for a mean that stays the same over time. If the conditional mean drifts, the running intersection
+    can come up empty; `empty` is then set (read it as "no constant mean fits these data") and `interval` keeps the
+    last non-empty interval, which contains the empty set and so never claims more than the data support.
     """
 
     alpha: float = 0.05
@@ -513,6 +521,7 @@ class BettingCS:
         self._ss = 0.25
         self._l, self._u = 0.0, 1.0
         self._thr = math.log(1.0 / self.alpha)
+        self.empty = False
 
     def update(self, x: float) -> tuple[float, float]:
         z = (float(x) - self.lo) / (self.hi - self.lo)
@@ -535,7 +544,15 @@ class BettingCS:
             i0, i1 = int(inside[0]), int(inside[-1])
             l = float(self._m[i0 - 1]) if i0 > 0 else 0.0
             u = float(self._m[i1 + 1]) if i1 < self.grid - 1 else 1.0
-            self._l, self._u = max(self._l, l), min(self._u, u)
+            l, u = max(self._l, l), min(self._u, u)
+            if l <= u:
+                self._l, self._u = l, u
+            else:
+                # The new interval misses everything reported so far: no single constant mean fits the data (the gain
+                # changed over time). Keep the last interval, which still contains the empty intersection, and flag it.
+                self.empty = True
+        else:
+            self.empty = True
         # update the plug-in mean and variance *after* the bet
         self._sum += z
         self._mu = (0.5 + self._sum) / (t + 1)
@@ -587,8 +604,10 @@ def betting_cs_batch(x, alpha: float = 0.05, lo: float = -1.0, hi: float = 1.0, 
         i1 = np.where(any_in, grid - 1 - inside[:, ::-1].argmax(axis=1), grid - 1)
         lnew = np.where(i0 > 0, m[np.maximum(i0 - 1, 0)], 0.0)
         unew = np.where(i1 < grid - 1, m[np.minimum(i1 + 1, grid - 1)], 1.0)
-        lcur = np.where(any_in, np.maximum(lcur, lnew), lcur)
-        ucur = np.where(any_in, np.minimum(ucur, unew), ucur)
+        lnext, unext = np.maximum(lcur, lnew), np.minimum(ucur, unew)
+        ok = any_in & (lnext <= unext)  # an empty intersection keeps the last interval, as in BettingCS
+        lcur = np.where(ok, lnext, lcur)
+        ucur = np.where(ok, unext, ucur)
         s += zt
         mu = (0.5 + s) / (t + 1)
         ss += (zt - mu) ** 2

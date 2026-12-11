@@ -175,12 +175,24 @@ def run_detect(path: str, null: str = "point", alpha: float = 0.05, horizon: int
     return d.summary() | {"null": null, "window": window}
 
 
-def run_verify(path: str, require_anchors: bool = False) -> tuple[bool, str]:
+def run_verify(path: str, require_anchors: bool = False, as_of: str | None = "now",
+               require_committed_prices: bool = False) -> tuple[bool, str]:
+    from datetime import datetime, timezone
+
     from .ledger import verify_certificate
-    v = verify_certificate(json.load(open(path)), require_anchors=require_anchors)
+    if as_of == "now":
+        as_of = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    try:
+        cert = json.load(open(path))
+    except json.JSONDecodeError as exc:
+        return False, f"INVALID certificate: not valid JSON ({exc})"
+    v = verify_certificate(cert, require_anchors=require_anchors, as_of=as_of,
+                           require_committed_prices=require_committed_prices)
     lines = [v.text()]
     if v.recomputed:
-        lines.append(f"  anchored commitments: {v.recomputed['anchored_commits']} of {v.recomputed['events']} settled")
+        lines.append(f"  checked as of {v.recomputed['checked_as_of']}; anchored commitments: "
+                     f"{v.recomputed['anchored_commits']} of {v.recomputed['events']} settled; "
+                     f"prices locked in before the event: {v.recomputed['committed_prices']}")
         lines += [f"  check anchor: head {a['head'][:16]}... published at {a['where']!r} before {a['at']}" for a in v.recomputed["anchors"]]
     return v.ok, "\n".join(lines)
 
@@ -209,10 +221,13 @@ def run_ledger(a) -> int:
         return 0
     led = PrecommitLedger.load(path)
     if a.action == "commit":
-        rows = _csv_rows(a.csv) if a.csv else [{"event_id": a.event, "starts_at": a.starts_at, "probs": _floats(a.probs)}]
+        rows = _csv_rows(a.csv) if a.csv else [{"event_id": a.event, "starts_at": a.starts_at, "probs": _floats(a.probs),
+                                                "odds": _floats(a.odds) if a.odds else None,
+                                                "market": _floats(a.market) if a.market else None}]
         for r in rows:
-            rec = led.commit(r["event_id"], r["probs"], starts_at=r["starts_at"])
-            print(f"committed {rec.event_id}: {rec.digest}")
+            rec = led.commit(r["event_id"], r["probs"], starts_at=r["starts_at"], odds=r.get("odds"), market_probs=r.get("market"))
+            locked = " (price locked in)" if r.get("odds") or r.get("market") else ""
+            print(f"committed {rec.event_id}: {rec.digest}{locked}")
     elif a.action == "settle":
         rows = _csv_rows(a.csv) if a.csv else [{"event_id": a.event, "outcome": a.outcome,
                                                 "odds": _floats(a.odds) if a.odds else None,
@@ -242,7 +257,8 @@ def run_ledger(a) -> int:
 
 
 def _csv_rows(path: str) -> list[dict]:
-    """event_id, starts_at, model_<k>... for commits; event_id, outcome, odds_<k> or market_<k> for settlements."""
+    """event_id, starts_at, model_<k>... for commits (add odds_<k> or market_<k> to lock in the price before the event);
+    event_id, outcome, and odds_<k> or market_<k> (unless locked in) for settlements."""
     out = []
     for r in csv.DictReader(open(path, newline="")):
         row = {"event_id": r["event_id"]}
@@ -252,10 +268,10 @@ def _csv_rows(path: str) -> list[dict]:
             row["starts_at"] = r["starts_at"]
         if "outcome" in r:
             row["outcome"] = int(r["outcome"])
-            odds = [c for c in r if c.startswith("odds_")]
-            mk = [c for c in r if c.startswith("market_")]
-            row["odds"] = [float(r[c]) for c in odds] if odds else None
-            row["market"] = [float(r[c]) for c in mk] if mk else None
+        odds = [c for c in r if c.startswith("odds_") and r[c] not in ("", None)]
+        mk = [c for c in r if c.startswith("market_") and r[c] not in ("", None)]
+        row["odds"] = [float(r[c]) for c in odds] if odds else None
+        row["market"] = [float(r[c]) for c in mk] if mk else None
         out.append(row)
     return out
 
@@ -279,6 +295,10 @@ def main(argv=None) -> int:
     vf = sub.add_parser("verify", help="recompute and check a proof-of-edge certificate")
     vf.add_argument("certificate")
     vf.add_argument("--require-anchors", action="store_true", help="fail unless every commitment was anchored before its event")
+    vf.add_argument("--require-committed-prices", action="store_true",
+                    help="fail unless every settled event's odds were locked in at commit time")
+    vf.add_argument("--as-of", default="now",
+                    help="clock for the 'finished but never settled' check (ISO time, or 'now'; default now)")
     lg = sub.add_parser("ledger", help="keep a proof-of-edge ledger on disk: init, commit, settle, anchor, status, certify")
     lg.add_argument("action", choices=["init", "commit", "settle", "anchor", "status", "certify"])
     lg.add_argument("ledger", help="ledger JSON file (its secrets live next to it in <name>.secrets.json)")
@@ -363,7 +383,7 @@ def main(argv=None) -> int:
             print(f"full result written to {a.json}")
         return 0
     if a.cmd == "verify":
-        ok, text = run_verify(a.certificate, a.require_anchors)
+        ok, text = run_verify(a.certificate, a.require_anchors, a.as_of, a.require_committed_prices)
         print(text)
         return 0 if ok else 1
     r = run_gate(a.csv, a.kind, a.step)
