@@ -2,7 +2,7 @@
 
 **A referee for "my model beats the market" claims that cannot be fooled by peeking, by trying many models, by choosing how to strip the bookmaker's margin, or by quietly deleting the losses.**
 
-Version 0.4 adds an anytime-valid, tamper-evident proof-of-edge system on top of the original Ladder holdout oracle (still here, described in the second half). Everything is numpy-only, free, and tested (121 tests, CI on Python 3.10 and 3.12). Every validity claim is proved in [THEORY.md](THEORY.md).
+Version 0.4 adds an anytime-valid, tamper-evident proof-of-edge system on top of the original Ladder holdout oracle (still here, described in the second half). Everything is numpy-only, free, and tested (129 tests, CI on Python 3.10 and 3.12). Every validity claim is proved in [THEORY.md](THEORY.md).
 
 ## In plain English
 
@@ -26,7 +26,7 @@ It does not find edges and it is not betting advice. Its job is to tell you chea
 
 ```bash
 pip install -e ".[dev]"
-pytest -q                                          # 121 tests
+pytest -q                                          # 129 tests
 python examples/proof_of_edge.py                   # lock forecasts, settle, certify, then try 4 ways to cheat
 ladder-holdout verify examples/out/certificate.json --require-anchors
 python examples/make_demo_csv.py                   # a simulated sharp model, in the CSV format below
@@ -35,6 +35,7 @@ ladder-holdout referee examples/out/demo_forecasts.csv --null robust --max-chang
 python examples/make_leaderboard_csv.py            # twelve models joining at different times
 ladder-holdout leaderboard examples/out/leaderboard.csv --max-models 12             # certify with FDR control
 ladder-holdout edgemap examples/out/demo_forecasts.csv                             # where is the edge? (16 segments, FDR control)
+ladder-holdout detect examples/out/demo_forecasts.csv                              # when did an edge start? (change detector)
 ```
 
 Your own CSV has one row per event, in time order: `outcome` (0, 1, 2, ...), `model_<k>` for each outcome and either `odds_<k>` (decimal odds, margin included) or `market_<k>` (fair prices, for example an exchange or prediction-market mid); optionally `period` (for example the season). For example `period,outcome,model_h,model_d,model_a,odds_h,odds_d,odds_a`. The demo is 2,280 simulated matches, a model with a third of the bookmaker's noise against a 5% margin:
@@ -52,7 +53,7 @@ The model knows something the market does not, but over six seasons that has not
 information: YES (anytime p 0.0375, max e 26.7, model weight 0.84, null union with up to 3 switches)
 ```
 
-From Python: `from ladder_holdout import referee, PrecommitLedger, verify_certificate, MarketEProcess, Leaderboard, e_bh, edge_map`.
+From Python: `from ladder_holdout import referee, PrecommitLedger, verify_certificate, MarketEProcess, Leaderboard, e_bh, edge_map, EdgeOnsetDetector`.
 
 **Keeping a real ledger.** The ledger lives in two files: a public chain you can publish at any time and a private secrets file holding forecasts that are not revealed yet.
 
@@ -170,6 +171,20 @@ The analyst's usual move, a t-test per slice, reports a false "edge" in 29% of r
 
 On the demo record (`examples/out/demo_forecasts.csv`) only "all" is certified (e = 244). The "disagreement 0.03-0.08" segment reaches e = 53 but is not certified: with 16 slices sharing the budget, a second certified slice needs e ≥ 300 (each slice other than "all" gets 1/30 of it).
 
+### 3d. An edge that starts late: change detection with a false-alarm bound
+
+`experiments/edge_onset.py`, 500 simulated runs per world (`results/edge_onset.json`). A model can start beating the market halfway through a record: a new data source arrives, or the market gets sloppier. The e-process from day one is the wrong alarm for that, because it must first win back everything the model lost before the change. `EdgeOnsetDetector` (and `ladder-holdout detect`) restarts the same bet at every match and adds the results (a Shiryaev-Roberts e-detector, Shin, Ramdas and Rinaldo, 2023), so old losses do not count against a new edge. With `horizon=n`, a false alarm in the first n matches has probability at most 5% (proof in THEORY.md, section 9), and it estimates when the edge began.
+
+12 seasons (4,560 matches). The model is noisier than the market until the middle of the run; in the "late edge" world it then gets a sharp new source while the market gets noisier.
+
+| Rule, checked after every match | No change: any false alarm | Late edge: found after the change | Median matches to notice |
+|---|---:|---:|---:|
+| e-process from day one, e ≥ 20 | 3.6% | 21% | 1,824 |
+| Same e-process on the last two seasons only, e ≥ 20 (no guarantee) | **15.2%** | 89% | 734 |
+| **Change detector, false alarms ≤ 5% over the run** | **2.2%** | **91%** | 1,236 |
+
+The day-one test is valid but misses four late edges out of five within the run. The rolling window notices sooner, but it raises a false alarm in 15% of runs with no edge at all, three times its nominal 5%, because thousands of overlapping windows each get 5%. The detector keeps the guarantee and finds 91% of late edges; it dates the start of the edge to within a median of 112 matches.
+
 ### 4. A real betting record: 5,040 bets from a free Elo model
 
 ![Real bet log](figures/real_bet_log.png)
@@ -227,6 +242,8 @@ Cheat 2 is caught here because the cheater kept the old anchor records. A carefu
 
 **Where is the edge** (`edgemap.py`). Segments are rules that use only pre-match information, so restricting the e-process to a segment keeps it a test martingale for "the market is calibrated on this segment". All segments are read at the same fixed final time, so each is an e-value, and weighted e-BH (each e-value multiplied by its weight, weights summing to the number of segments) controls the false discovery rate under any dependence, including the heavy overlap between segments.
 
+**When did the edge start** (`detect.py`). The e-detector sums the e-processes started at every event, M_t = Σ_j E_{j:t}, updated in one step per event as M_t = (M_{t-1} + 1) × factor for each trust weight. Under the null M_t − t is a martingale started at 0, so an alarm at M_t ≥ c has average run length at least c and probability at most n / c of going off in the first n events; `horizon=n` sets c = n / α. With odds and a family of margin removals, each restart divides by its own best-fitting member, which keeps the bound.
+
 **Known-truth simulator** (`simulate.py`): double round-robin leagues with Poisson goals and mean-reverting team strengths, a bookmaker that sees the truth through noise and quotes odds with a margin and a favourite-longshot bias, and models of any chosen sharpness. Every experiment above can be checked against the exact truth.
 
 ## Real football: the full battery
@@ -235,7 +252,7 @@ Cheat 2 is caught here because the cheater kept the old anchor records. A carefu
 
 ## What is new here, and what is not
 
-The pieces are established statistics, cited above. Closely related work: Choe and Ramdas, "Comparing sequential forecasters" (arXiv 2110.00115), anytime-valid comparison of two forecasters by e-processes and confidence sequences; Henzi and Ziegel, "Valid sequential inference on probability forecast performance" (Biometrika, 2022); Arnold, Henzi and Ziegel on sequentially valid calibration tests; Shafer and Vovk's game-theoretic probability, where testing by betting starts. What this repository contributes is the combination for betting markets specifically: a composite null over margin-removal methods so the bookmaker's bias cannot be claimed as skill, extended to a bookmaker whose bias drifts (a switching null whose universal-inference denominator is computed online by a Viterbi recursion, optionally only at season starts), an accuracy comparison against every margin removal at once by an intersection-union bound, a segment map that says where an edge lives with false discovery rate control over overlapping pre-match slices, an always-open leaderboard that certifies many models with false discovery rate control under any dependence (asynchronous e-LOND over the per-model e-processes, with an adjuster matched to its bars when each model's own null is meant), a separate margin-inclusive profit test, a commit-reveal ledger whose certificate anyone can recompute offline including checks for dropped events and reordering, measured failure rates of the usual tests on a known-truth simulator, and an honest application to a real betting record. If you know of prior work that already does this combination, please open an issue and it will be cited.
+The pieces are established statistics, cited above. Closely related work: Choe and Ramdas, "Comparing sequential forecasters" (arXiv 2110.00115), anytime-valid comparison of two forecasters by e-processes and confidence sequences; Henzi and Ziegel, "Valid sequential inference on probability forecast performance" (Biometrika, 2022); Arnold, Henzi and Ziegel on sequentially valid calibration tests; Shafer and Vovk's game-theoretic probability, where testing by betting starts. What this repository contributes is the combination for betting markets specifically: a composite null over margin-removal methods so the bookmaker's bias cannot be claimed as skill, extended to a bookmaker whose bias drifts (a switching null whose universal-inference denominator is computed online by a Viterbi recursion, optionally only at season starts), an accuracy comparison against every margin removal at once by an intersection-union bound, a change detector that notices an edge appearing late with a bound on false alarms over the whole run, a segment map that says where an edge lives with false discovery rate control over overlapping pre-match slices, an always-open leaderboard that certifies many models with false discovery rate control under any dependence (asynchronous e-LOND over the per-model e-processes, with an adjuster matched to its bars when each model's own null is meant), a separate margin-inclusive profit test, a commit-reveal ledger whose certificate anyone can recompute offline including checks for dropped events and reordering, measured failure rates of the usual tests on a known-truth simulator, and an honest application to a real betting record. If you know of prior work that already does this combination, please open an issue and it will be cited.
 
 ## Limits
 

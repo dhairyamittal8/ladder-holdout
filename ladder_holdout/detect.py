@@ -1,0 +1,190 @@
+"""When did the edge start? Sequential change detection with e-detectors.
+
+`MarketEProcess` asks "has this model beaten the market since day one?". That is the right question for a fixed
+record, but a poor alarm for a model whose edge appears later (a new data source, a market that got sloppier):
+the evidence first has to recover everything the model lost before the change. An e-detector (Shin, Ramdas and
+Rinaldo, 2023) restarts the bet at every event and adds the results, a Shiryaev-Roberts statistic built from the
+same factors as the e-process:
+
+    M_t = sum_{j <= t} E_{j:t},   E_{j:t} = numerator_{j:t} / null likelihood_{j:t},
+
+where E_{j:t} is the e-process started at event j (the lambda mixture over the trust weight, divided by the best
+null member on that window when odds are given). Under the null ("the market is calibrated at every event, for one
+fixed de-vig member"), M_t - t is bounded by a martingale started at 0, so for an alarm at the first t with M_t >= c:
+
+    E[alarm time] >= c (average run length), and P(alarm by event n) <= n / c.
+
+So `horizon=n` with `alpha` sets c = n / alpha: over the first n events a false alarm has probability at most alpha,
+the same guarantee as Ville's bound for the e-process from day one, but the detector does not carry the losses from
+before the change. Proofs: THEORY.md, section 9. The detected start (`onset`) is the window start with the largest
+evidence at the alarm; it is an estimate, not a guarantee.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from .eprocess import NullFamily, _check_probs, devig, logsumexp
+
+
+@dataclass
+class EdgeOnsetDetector:
+    """Alarm as soon as a model starts beating the market, with a bound on false alarms.
+
+    threshold   alarm when M_t >= threshold (average run length >= threshold under the null). Or give horizon.
+    horizon     with alpha, sets threshold = horizon / alpha, so P(false alarm within horizon events) <= alpha.
+    null        NullFamily used with odds (default: the point null, proportional de-vig). With market_probs the
+                given probabilities are the null.
+    window      keep only the last `window` restarts (still valid, a little less power; bounds memory and time when
+                the null has several members).
+    """
+
+    alpha: float = 0.05
+    horizon: int | None = None
+    threshold: float | None = None
+    null: NullFamily = field(default_factory=NullFamily.point)
+    lambdas: np.ndarray = field(default_factory=lambda: np.linspace(0.0, 1.0, 41))
+    window: int | None = None
+
+    def __post_init__(self) -> None:
+        if not 0 < self.alpha < 1:
+            raise ValueError("alpha must be in (0, 1)")
+        if (self.horizon is None) == (self.threshold is None):
+            raise ValueError("give exactly one of horizon or threshold")
+        if self.horizon is not None:
+            if self.horizon < 1:
+                raise ValueError("horizon must be >= 1")
+            self.threshold = self.horizon / self.alpha
+        if self.threshold <= 1:
+            raise ValueError("threshold must be > 1")
+        if self.window is not None and self.window < 1:
+            raise ValueError("window must be >= 1")
+        self.lambdas = np.asarray(self.lambdas, dtype=float)
+        if self.lambdas.min() < 0 or self.lambdas.max() > 1:
+            raise ValueError("lambdas must lie in [0, 1]")
+        self._logw = np.full(len(self.lambdas), -math.log(len(self.lambdas)))
+        self._mode: str | None = None  # "general" (one row per restart) or "fast" (point null, recursions)
+        self._num = np.zeros((16, len(self.lambdas)))  # per restart: log numerator for each lambda
+        self._den = np.zeros((16, len(self.null.params)))  # per restart: log likelihood of each null member
+        self._starts = np.zeros(16, dtype=int)
+        self._lo = self._hi = 0  # live restarts are rows lo..hi-1
+        self.t = 0
+        self.log_stat = -math.inf
+        self.path: list[float] = []
+        self.alarm_at: int | None = None
+        self.onset: int | None = None
+
+    @property
+    def log_threshold(self) -> float:
+        return math.log(self.threshold)
+
+    def _inputs(self, p_model, y, odds, market_probs):
+        p = _check_probs(p_model)
+        if (odds is None) == (market_probs is None):
+            raise ValueError("give exactly one of odds or market_probs")
+        if odds is not None:
+            q_null, q_ref = self.null.probs(odds), devig(odds, "multiplicative")
+        else:
+            q_ref = _check_probs(market_probs)
+            q_null = q_ref[None]
+        if q_ref.shape != p.shape:
+            raise ValueError("model and market must have the same shape")
+        y = np.asarray(y, dtype=int)
+        if y.shape != p.shape[:-1] or y.min() < 0 or y.max() >= p.shape[-1]:
+            raise ValueError("outcomes must be indices into the outcome list, one per event")
+        return p, y, q_ref, q_null
+
+    def _set_mode(self, mode: str) -> None:
+        if self._mode is None:
+            self._mode = mode
+        elif self._mode != mode:
+            raise ValueError("keep to one way of feeding events (update() throughout, or run() with the same inputs)")
+
+    def update(self, p_model, y: int, odds=None, market_probs=None) -> float:
+        """One event (index self.t). Returns log M_t. Forecasts must be fixed before the outcome."""
+        self._set_mode("general")
+        p, y, q_ref, q_null = self._inputs(p_model, int(y), odds, market_probs)
+        y = int(y)
+        if self._hi == len(self._starts):  # grow storage (and drop rows that the window has closed)
+            keep = slice(self._lo, self._hi)
+            cap = max(16, 2 * (self._hi - self._lo))
+            num, den, st = (np.zeros((cap, self._num.shape[1])), np.zeros((cap, q_null.shape[0])),
+                            np.zeros(cap, dtype=int))
+            k = self._hi - self._lo
+            num[:k], den[:k], st[:k] = self._num[keep], self._den[keep], self._starts[keep]
+            self._num, self._den, self._starts, self._lo, self._hi = num, den, st, 0, k
+        if self.t == 0 and self._den.shape[1] != q_null.shape[0]:
+            self._den = np.zeros((len(self._starts), q_null.shape[0]))  # market_probs: the null is one member
+        if self._den.shape[1] != q_null.shape[0]:
+            raise ValueError("keep to one kind of market input (odds or market_probs)")
+        self._num[self._hi], self._den[self._hi], self._starts[self._hi] = 0.0, 0.0, self.t
+        self._hi += 1
+        if self.window is not None and self._hi - self._lo > self.window:
+            self._lo += 1
+        live = slice(self._lo, self._hi)
+        with np.errstate(divide="ignore"):
+            self._num[live] += np.log(self.lambdas * p[y] + (1.0 - self.lambdas) * q_ref[y])[None, :]
+        self._den[live] += np.log(np.maximum(q_null[:, y], 1e-300))[None, :]
+        per_start = logsumexp(self._logw[None, :] + self._num[live], axis=1) - self._den[live].max(axis=1)
+        self._record(float(logsumexp(per_start)), lambda: int(self._starts[self._lo + int(np.argmax(per_start))]))
+        return self.log_stat
+
+    def _record(self, log_stat: float, onset) -> None:
+        self.log_stat = log_stat
+        self.path.append(log_stat)
+        if self.alarm_at is None and log_stat >= self.log_threshold:
+            self.alarm_at = self.t
+            self.onset = onset()
+        self.t += 1
+
+    def run(self, p_model, y, odds=None, market_probs=None) -> np.ndarray:
+        """Feed a whole sequence in time order. Returns the log M_t path so far."""
+        p, y, q_ref, q_null = self._inputs(p_model, y, odds, market_probs)
+        if p.ndim != 2:
+            raise ValueError("need (n, K) model probabilities")
+        if q_null.shape[0] == 1 and self.window is None and self._mode != "general":
+            self._set_mode("fast")
+            return self._run_point(p, y, q_ref, q_null[0])
+        for i in range(len(y)):
+            if odds is not None:
+                self.update(p[i], y[i], odds=np.asarray(odds, dtype=float)[i])
+            else:
+                self.update(p[i], y[i], market_probs=np.asarray(market_probs, dtype=float)[i])
+        return np.asarray(self.path)
+
+    def _run_point(self, p, y, q_ref, q_null) -> np.ndarray:
+        """Point null: per lambda, S_t = (S_{t-1} + 1) f_t (the same sum over restarts, O(lambdas) per event) and a
+        CUSUM C_t = max(C_{t-1}, 1) f_t whose current run start estimates the onset."""
+        if not hasattr(self, "_logS"):
+            self._logS = np.full(len(self.lambdas), -np.inf)
+            self._logC = np.full(len(self.lambdas), -np.inf)
+            self._cstart = np.zeros(len(self.lambdas), dtype=int)
+        idx = np.arange(len(y))
+        with np.errstate(divide="ignore"):
+            logf = (np.log(self.lambdas[:, None] * p[idx, y][None, :] + (1 - self.lambdas)[:, None] * q_ref[idx, y][None, :])
+                    - np.log(np.maximum(q_null[idx, y], 1e-300))[None, :])
+        for i in range(len(y)):
+            self._logS = np.logaddexp(self._logS, 0.0) + logf[:, i]
+            self._cstart[self._logC < 0.0] = self.t
+            self._logC = np.maximum(self._logC, 0.0) + logf[:, i]
+            self._record(float(logsumexp(self._logw + self._logS)), lambda: int(self._cstart[int(np.argmax(self._logC))]))
+        return np.asarray(self.path)
+
+    @property
+    def alarmed(self) -> bool:
+        return self.alarm_at is not None
+
+    def summary(self) -> dict:
+        return {
+            "events": self.t,
+            "threshold": self.threshold,
+            "log_stat": self.log_stat,
+            "alarmed": self.alarmed,
+            "alarm_at": self.alarm_at,
+            "onset_estimate": self.onset,
+            "guarantee": (f"P(false alarm within {self.horizon} events) <= {self.alpha}" if self.horizon is not None
+                          else f"average run length under the null >= {self.threshold:g} events"),
+        }

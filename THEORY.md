@@ -104,7 +104,17 @@ Segments S_1..S_m are fixed rules that look only at information available before
 
 Reading the segments at a time chosen after looking at the map would break this; the code reads them at the end of the data only.
 
-## 9. What is not claimed
+## 9. An edge that starts late (`EdgeOnsetDetector`)
+
+Let f_s^λ be the factor of section 1 for event s, and E_{j:t} = Σ_λ w_λ Π_{s=j}^t f_s^λ the e-process started at event j. The detector's statistic is M_t = Σ_{j≤t} E_{j:t} (with odds, each window divides by its own best null member, as in section 2). It alarms at τ = the first t with M_t ≥ c.
+
+**Claim.** Under the point null H_q, E[τ] ≥ c, and for every n, P(τ ≤ n) ≤ n / c. Under the composite null H_Θ the same holds, because each window's statistic is at most its value for the true member.
+
+**Proof.** For one λ, S_t = Σ_{j≤t} Π_{s=j}^t f_s^λ satisfies S_t = (S_{t-1} + 1) f_t^λ, so E[S_t | F_{t-1}] = S_{t-1} + 1 under H_q: S_t − t is a martingale started at 0, and so is the λ-mixture M_t − t. By optional stopping at the bounded time τ ∧ n, E[M_{τ∧n}] = E[τ ∧ n] ≤ n. On {τ ≤ n}, M_{τ∧n} ≥ c, so P(τ ≤ n) ≤ n / c. Letting n grow, if E[τ] < ∞ then E[M_τ] = E[τ] by monotone convergence of E[τ ∧ n] and Fatou on the left (M ≥ 0), so c ≤ E[τ]. With a composite null, M_t is at most the statistic built from the true member's martingale factors, which gives the same bounds. Keeping only the last W restarts drops nonnegative terms, so it keeps the bounds. ∎
+
+With `horizon=n` the threshold is c = n / α, so the probability of any false alarm during the first n events is at most α, the same kind of guarantee as Ville's bound for the e-process from day one. The reported onset (the start of the strongest window at the alarm) is an estimate with no guarantee.
+
+## 10. What is not claimed
 
 - The guarantees are about the null hypotheses written above, given the forecasts and odds as recorded. They say nothing about whether a certified edge will persist, or about other markets.
 - Asymptotic confidence sequences are labelled as such; their coverage holds only as the sample grows.
@@ -115,6 +125,7 @@ Reading the segments at a time chosen after looking at the map would break this;
 
 - Dawid, de Rooij, Shafer, Shen, Vereshchagin and Vovk (2011). Insuring against loss of evidence in game-theoretic probability. Statistics and Probability Letters.
 - Ramdas, Yang, Wainwright and Jordan (2017). Online control of the false discovery rate with decaying memory. NeurIPS.
+- Shin, Ramdas and Rinaldo (2023). E-detectors: a nonparametric framework for sequential change detection. New England Journal of Statistics in Data Science.
 - Ville (1939). Étude critique de la notion de collectif.
 - Wang and Ramdas (2022). False discovery rate control with e-values. JRSS B.
 - Wasserman, Ramdas and Balakrishnan (2020). Universal inference. PNAS.

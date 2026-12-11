@@ -10,6 +10,7 @@
     ladder-holdout ledger status|certify book.json [--out cert.json]
     ladder-holdout leaderboard many_models.csv [--max-models 50]       # many models at once, FDR-controlled
     ladder-holdout edgemap forecasts.csv                               # where is the edge? segments, FDR-controlled
+    ladder-holdout detect forecasts.csv [--horizon 5000]               # when did an edge start? change detection
 
 leaderboard CSV: like the referee CSV, but with one block of columns per model, named m.<model>.<k> (for example
 m.elo.h,m.elo.d,m.elo.a). Leave a model's cells empty for events before it was submitted (or that it sat out).
@@ -160,6 +161,20 @@ def run_edgemap(path: str, null: str = "robust", alpha: float = 0.05) -> dict:
     return edge_map(p, y, alpha=alpha, null=fam, **market)
 
 
+def run_detect(path: str, null: str = "point", alpha: float = 0.05, horizon: int | None = None,
+               window: int | None = None) -> dict:
+    from .detect import EdgeOnsetDetector
+    from .eprocess import NullFamily
+    p, y, market = _load_referee(path)
+    market.pop("periods", None)
+    fam = {"point": NullFamily.point, "power": NullFamily.power, "shin": NullFamily.shin, "robust": NullFamily.robust}[null]()
+    if window is None and len(fam.params) > 1:
+        window = 2000  # bounds time and memory for a composite null; still valid
+    d = EdgeOnsetDetector(alpha=alpha, horizon=horizon or len(y), null=fam, window=window)
+    d.run(p, y, **market)
+    return d.summary() | {"null": null, "window": window}
+
+
 def run_verify(path: str, require_anchors: bool = False) -> tuple[bool, str]:
     from .ledger import verify_certificate
     v = verify_certificate(json.load(open(path)), require_anchors=require_anchors)
@@ -295,7 +310,22 @@ def main(argv=None) -> int:
     em.add_argument("--null", choices=["point", "power", "shin", "robust"], default="robust")
     em.add_argument("--alpha", type=float, default=0.05)
     em.add_argument("--json", help="write the full result here")
+    dt = sub.add_parser("detect", help="when did an edge start? a change detector with a false-alarm bound")
+    dt.add_argument("csv", help="same format as for referee")
+    dt.add_argument("--horizon", type=int, help="events to cover with the false-alarm bound (default: the rows)")
+    dt.add_argument("--null", choices=["point", "power", "shin", "robust"], default="point")
+    dt.add_argument("--alpha", type=float, default=0.05)
+    dt.add_argument("--window", type=int, help="keep only the last N restarts")
     a = ap.parse_args(argv)
+    if a.cmd == "detect":
+        r = run_detect(a.csv, a.null, a.alpha, a.horizon, a.window)
+        print(f"{r['events']} events, {r['guarantee']}. Research output only, not advice.")
+        if r["alarmed"]:
+            print(f"  ALARM at event {r['alarm_at']}: the model started beating the market, "
+                  f"most likely from about event {r['onset_estimate']} (an estimate)")
+        else:
+            print(f"  no alarm: log statistic {r['log_stat']:.2f}, alarm at {math.log(r['threshold']):.2f}")
+        return 0
     if a.cmd == "edgemap":
         r = run_edgemap(a.csv, a.null, a.alpha)
         print(f"{r['segments']} segments, FDR level {a.alpha}, null {r['null_method']} ({r['null_size']} members). "
