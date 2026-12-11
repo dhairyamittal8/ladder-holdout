@@ -268,3 +268,30 @@ def test_null_family_json_roundtrip_and_ledger_with_drift_verifies():
     v = verify_certificate(cert)
     assert v.ok, v.problems
     assert np.isclose(v.recomputed["max_log_e"], led.ep.max_log_e)
+
+
+def test_switches_only_at_period_starts_match_brute_force_and_cost_less():
+    import itertools
+
+    from ladder_holdout.eprocess import MarketEProcess, NullFamily
+
+    odds, fair, model = _odds_rows(7, seed=13)
+    y = np.array([0, 1, 2, 0, 2, 0, 1])
+    periods = ["a", "a", "a", "b", "b", "c", "c"]
+    fam = NullFamily.power(0.9, 1.2, 3)
+    ll = np.log(fam.probs(odds)[:, np.arange(7), y])
+    starts = {3, 5}
+    for c in (1, 2):
+        e = MarketEProcess(null=fam, max_changes=c)
+        path = e.run(model, y, odds=odds, periods=periods)
+        best = -np.inf
+        for seq in itertools.product(range(3), repeat=7):
+            sw = [i for i in range(1, 7) if seq[i] != seq[i - 1]]
+            if len(sw) <= c and set(sw) <= starts:
+                best = max(best, sum(ll[g, s] for s, g in enumerate(seq)))
+        assert np.isclose(e._V.max(), best)
+        u = MarketEProcess(null=fam, max_changes=c)
+        pu = np.array([u.update(model[i], y[i], odds=odds[i], period=periods[i]) for i in range(7)])
+        assert np.allclose(path, pu)
+        anywhere = MarketEProcess(null=fam, max_changes=c)
+        assert (path >= anywhere.run(model, y, odds=odds) - 1e-12).all()

@@ -31,7 +31,7 @@ def _log_loss(p: np.ndarray, y: np.ndarray, clip: float) -> np.ndarray:
 
 
 def referee(model, outcomes, odds=None, market_probs=None, alpha: float = 0.05, clip_p: float = 0.01,
-            null: str = "power", max_changes: int = 0) -> dict:
+            null: str = "power", max_changes: int = 0, periods=None) -> dict:
     """Run the three-question referee on (n, K) model probabilities, outcomes in 0..K-1 and the market.
 
     Rows must be in time order and the model's row t must have been fixed before outcome t was known.
@@ -40,6 +40,8 @@ def referee(model, outcomes, odds=None, market_probs=None, alpha: float = 0.05, 
     `null` picks the de-vig family the information test must beat: "point" (proportional only), "power", "shin",
     or "robust" (power and Shin together). `max_changes` lets the bookmaker's de-vig member change up to that many
     times over the record (a drifting favourite-longshot bias); 0 means one member for the whole record.
+    `periods` (one label per row, for example the season) allows those switches only where the label changes,
+    which costs much less power than allowing them anywhere. Labels must come from the calendar, not the results.
     """
     p = np.asarray(model, dtype=float)
     y = np.asarray(outcomes, dtype=int)
@@ -64,7 +66,7 @@ def referee(model, outcomes, odds=None, market_probs=None, alpha: float = 0.05, 
 
     ep = MarketEProcess(alpha=alpha, null=fam, max_changes=max_changes if o is not None else 0)
     if o is not None:
-        ep.run(p, y, odds=o)
+        ep.run(p, y, odds=o, periods=periods if max_changes else None)
     else:
         ep.run(p, y, market_probs=q)
     out["information"] = ep.summary()
@@ -132,7 +134,8 @@ def _verdict(r: dict) -> str:
     lines = []
     lines.append(("information: YES" if info["rejected_at_alpha"] else "information: not shown")
                  + f" (anytime p {info['anytime_p']:.3g}, max e {math.exp(min(info['max_log_e'], 700)):.3g},"
-                   f" model weight {info['lambda_posterior_mean']:.2f}, null {info['null_method']})")
+                   f" model weight {info['lambda_posterior_mean']:.2f}, null {info['null_method']}"
+                   + (f" with up to {info['null_max_changes']} switches" if info.get("null_max_changes") else "") + ")")
     if prof is not None:
         lines.append(("profit: YES" if prof["rejected_at_alpha"] else "profit: not shown")
                      + f" (anytime p {prof['anytime_p']:.3g} at the real odds, margin included)")

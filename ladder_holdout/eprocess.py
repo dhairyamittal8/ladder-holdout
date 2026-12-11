@@ -198,13 +198,17 @@ class MarketEProcess:
         # _V[c, g]: best null log-likelihood so far among member paths that use c switches and sit at member g now
         self._V = np.full((self.max_changes + 1, len(self.null.params)), -np.inf)
         self._V[0] = 0.0
+        self._last_period = None
         self.t = 0
         self.log_e = 0.0
         self.max_log_e = 0.0
         self.path: list[float] = []
 
     # one event
-    def update(self, p_model, y: int, odds=None, market_probs=None) -> float:
+    def update(self, p_model, y: int, odds=None, market_probs=None, period=None) -> float:
+        """One event. With max_changes > 0, `period` (for example the season) restricts where the null member may
+        switch: only at an event whose period differs from the previous event's. None allows a switch anywhere.
+        Period labels must be known before the outcomes (a calendar, not a data-driven split)."""
         p = _check_probs(p_model)
         if (odds is None) == (market_probs is None):
             raise ValueError("give exactly one of odds or market_probs")
@@ -222,15 +226,17 @@ class MarketEProcess:
         r_y = self.lambdas * p[y] + (1.0 - self.lambdas) * q_ref[y]
         with np.errstate(divide="ignore"):
             self._lognum += np.log(r_y)
-        self._step_den(np.log(np.maximum(q_null[:, y], 1e-300)))
+        can = period is None or self.t == 0 or period != self._last_period
+        self._last_period = period
+        self._step_den(np.log(np.maximum(q_null[:, y], 1e-300)), can)
         self.t += 1
         self.log_e = float(logsumexp(self._logw + self._lognum) - self._V.max())
         self.max_log_e = max(self.max_log_e, self.log_e)
         self.path.append(self.log_e)
         return self.log_e
 
-    def run(self, p_model, y, odds=None, market_probs=None) -> np.ndarray:
-        """Feed a whole sequence (in time order). Returns the log e-value path."""
+    def run(self, p_model, y, odds=None, market_probs=None, periods=None) -> np.ndarray:
+        """Feed a whole sequence (in time order). Returns the log e-value path. `periods`: see update()."""
         p = _check_probs(p_model)
         y = np.asarray(y, dtype=int)
         if (odds is None) == (market_probs is None):
@@ -256,8 +262,13 @@ class MarketEProcess:
             self._V[0] = den[:, -1]
         else:
             den_max = np.empty(n)
+            if periods is not None and len(periods) != n:
+                raise ValueError("periods must have one label per event")
             for i in range(n):
-                self._step_den(ll[:, i])
+                per = None if periods is None else periods[i]
+                can = per is None or self.t + i == 0 or per != self._last_period
+                self._last_period = per
+                self._step_den(ll[:, i], can)
                 den_max[i] = self._V.max()
         path = logsumexp(self._logw[:, None] + num, axis=0) - den_max
         self._lognum = num[:, -1].copy()
@@ -267,10 +278,10 @@ class MarketEProcess:
         self.path.extend(path.tolist())
         return np.asarray(self.path)
 
-    def _step_den(self, ll: np.ndarray) -> None:
+    def _step_den(self, ll: np.ndarray, can_switch: bool = True) -> None:
         """One event of the null's best-path likelihood (a Viterbi step over members, at most max_changes switches)."""
-        if self.max_changes == 0:
-            self._V[0] += ll
+        if self.max_changes == 0 or not can_switch:
+            self._V += ll[None, :]
             return
         best = self._V.max(axis=1)
         switch = np.concatenate(([-np.inf], best[:-1]))[:, None]

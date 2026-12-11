@@ -1,14 +1,207 @@
 # ladder-holdout
 
+**A referee for "my model beats the market" claims that cannot be fooled by peeking, by trying many models, by choosing how to strip the bookmaker's margin, or by quietly deleting the losses.**
+
+Version 0.4 adds an anytime-valid, tamper-evident proof-of-edge system on top of the original Ladder holdout oracle (still here, described in the second half). Everything is numpy-only, free, and tested (102 tests, CI on Python 3.10 and 3.12).
+
+## In plain English
+
+People who build betting or forecasting models fool themselves in four standard ways:
+
+1. **Peeking.** They check the results every week and stop the first time it looks significant. A test that promises 5% false alarms then gives about 25% (measured below).
+2. **Trying many ideas.** They backtest 200 variants and report the best one. With no real edge anywhere, the best of 200 still "passes" a normal test a third of the time (32%, measured below).
+3. **Choosing the benchmark.** Bookmaker odds include a margin. There are several ways to remove it, and the simple one leaves a favourite-longshot bias in place. A "model" that only removes the margin better looks like an edge to a standard test 42% of the time, with zero real information (measured below), and if the bookmaker changes its bias between seasons, even a careful fixed margin removal is fooled 17% of the time.
+4. **Editing the record.** They drop a bad month, or quietly change a forecast after the match.
+
+This project closes all four doors at once:
+
+- **Evidence that is valid whenever you look.** Instead of a p-value, it keeps an *e-value*: the wealth of a fair bet against the market. You can check it after every match, forever, and the chance it ever reaches 20 when there is no edge is at most 5%. That is a theorem (Ville's inequality), not a simulation result.
+- **A benchmark that cannot be gamed.** The model must beat *every* reasonable way of removing the margin at once, not just the simplest one.
+- **Forecasts that are locked before kick-off.** Each forecast is published as a SHA-256 fingerprint before the event. Afterwards anyone can check the fingerprint, the order, the timing and that no event was dropped, and recompute the evidence themselves from one JSON file.
+- **Three separate questions, three separate answers.** Does the model know something the market doesn't (information)? Could you make money at the real odds, margin included (profit)? Is it more accurate on average (accuracy)? These disagree all the time, and the disagreement is where people lose money.
+
+It does not find edges and it is not betting advice. Its job is to tell you cheaply, before you risk money, whether an edge is real.
+
+## Try it
+
+```bash
+pip install -e ".[dev]"
+pytest -q                                          # 102 tests
+python examples/proof_of_edge.py                   # lock forecasts, settle, certify, then try 4 ways to cheat
+ladder-holdout verify examples/out/certificate.json --require-anchors
+python examples/make_demo_csv.py                   # a simulated sharp model, in the CSV format below
+ladder-holdout referee examples/out/demo_forecasts.csv
+ladder-holdout referee examples/out/demo_forecasts.csv --null robust --max-changes 3   # stricter null
+```
+
+Your own CSV has one row per event, in time order: `outcome` (0, 1, 2, ...), `model_<k>` for each outcome and either `odds_<k>` (decimal odds, margin included) or `market_<k>` (fair prices, for example an exchange or prediction-market mid); optionally `period` (for example the season). For example `period,outcome,model_h,model_d,model_a,odds_h,odds_d,odds_a`. The demo is 2,280 simulated matches, a model with a third of the bookmaker's noise against a 5% margin:
+
+```
+information: YES (anytime p 0.00317, max e 316, model weight 0.84, null power)
+profit: not shown (anytime p 0.123 at the real odds, margin included)
+accuracy: undecided (log-loss gain +0.00466; 95% anytime CS exact [-0.0115, +0.0207], asymptotic [-0.0013, +0.0107])
+  against every one of 41 de-vig members: lower bound exact -0.0161, asymptotic -0.0036
+```
+
+The model knows something the market does not, but over six seasons that has not yet been worth the 5% margin, and the accuracy gain is not yet resolved. With the stricter null (power and Shin de-vig together, and a bookmaker that may change its longshot shading at up to 3 season starts), the information evidence falls from e = 316 to:
+
+```
+information: YES (anytime p 0.0375, max e 26.7, model weight 0.84, null union with up to 3 switches)
+```
+
+From Python: `from ladder_holdout import referee, PrecommitLedger, verify_certificate, MarketEProcess`.
+
+## Results
+
+### 1. Peeking and benchmark choice: false alarms when there is no edge
+
+![False alarm rates](figures/peeking.png)
+
+`experiments/peeking.py`, 1,000 simulated leagues of 4,560 matches each (`results/peeking.json`).
+
+| Scenario (no real edge in either) | Test | False alarms (promised 5%) |
+|---|---|---:|
+| Model has no information; researcher checks every 20 matches | Diebold-Mariano, looked at once | 1.6% |
+| | Diebold-Mariano, stop at first p < 0.05 | **24.8%** |
+| | market e-process, checked after every match | 0.0% |
+| "Model" is the bookmaker's own belief, i.e. better margin removal, no information | Diebold-Mariano vs proportional de-vig | **42.4%** |
+| | e-process against proportional de-vig only | **66.0%** |
+| | e-process against the margin-robust null | 0.0% |
+
+The second block is the less known trap. Bookmaker odds carry a favourite-longshot bias, so the usual proportional margin removal is itself miscalibrated, and anything that fixes the bias looks like an edge. The margin-robust null removes it: the model has to beat the best member of a whole family of margin removals (power method, θ from 0.85 to 1.25), and that member is chosen *after* seeing the outcomes. The fitted θ averaged 1.101 against a true 1.1.
+
+### 2. Power: how many matches to prove a real edge?
+
+![Power](figures/power.png)
+
+`experiments/power.py`, 200 simulated leagues of 4,560 matches per row (`results/power.json`). The bookmaker sees the truth through noise of sd 0.12 and quotes a 5% margin with a favourite-longshot bias; the model sees it through its own independent noise.
+
+| Model noise | Exact gain per match: model alone / best blend | Information e-process: proven within 4,560 | Median matches when proven | Profit e-process (5% margin) | Diebold-Mariano, model alone, n = 1,000 / 2,280 / 4,560 |
+|---:|---:|---:|---:|---:|---:|
+| 1.0 (pure noise) | −0.257 / +0.000 | 3.0% | 134 | 1.0% | 0% / 0% / 0% |
+| 0.18 (worse than the market) | −0.0052 / +0.0013 | 61.0% | 1,825 | 8.5% | 0% / 0% / 0% |
+| 0.12 (as noisy as the market) | +0.0000 / +0.0021 | 88.5% | 1,601 | 19.5% | 5% / 4.5% / 7% |
+| 0.09 | +0.0018 / +0.0027 | 96.5% | 1,336 | 27.5% | 10.5% / 14% / 24% |
+| 0.06 | +0.0031 / +0.0033 | 99.5% | 1,077 | 44.5% | 20.5% / 33.5% / 61.5% |
+| 0.03 | +0.0039 / +0.0039 | 100% | 1,015 | 56% | 33% / 52% / 83% |
+
+The three columns answer different questions, which is the point. A model *as noisy as the market* is no more accurate on its own (gain 0.0000), so a model-alone accuracy test sees nothing, yet its errors are independent of the market's, so a blend of the two is better than either. The information e-process finds that 88.5% of the time, checked after every match, while Diebold-Mariano, looked at once and given the true margin removal for free, stays at its 5% false-alarm level. Even a model that is *worse* than the market on its own (noise 0.18) carries information the e-process proves in 61% of leagues. Turning information into money against a 5% margin is much harder: at noise 0.12 a Kelly bettor at the quoted odds proves profit in only 19.5% of leagues. The pure-noise row is the false-alarm check: 3%, below the promised 5%, and nonzero only because this bookmaker's own prices are noisy (the null "the market is calibrated" is slightly false here).
+
+### 2b. When the bookmaker's margin removal drifts
+
+`experiments/drifting_margin.py`, 200 leagues of 4,560 matches (`results/drifting_margin.json`). The margin-robust null above assumes one de-vig formula fits the whole record. Two ways that can fail, and the fixes. Rejection rates at α = 0.05:
+
+| Scenario | point null | power, constant θ | power + Shin, constant | power, θ may switch 3 times anywhere | power, 3 switches at season starts only | power, 10 switches anywhere |
+|---|---:|---:|---:|---:|---:|---:|
+| No information; the book's θ changes at 3 season starts (uniform 0.95 to 1.25) | 74.5% | **17.0%** | 16.0% | 0.0% | **0.0%** | 0.0% |
+| No information; the θ changes fall mid-season instead | 67.5% | 19.0% | 19.0% | 0.0% | 0.0% | 0.0% |
+| No information; the book shades by Shin's model, not the power method | 19.5% | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% |
+| Real model (noise 0.06), drifting book: share proven | 100% | 99.5% | 99.5% | 81.0% | **95.0%** | 14.5% |
+
+The first two rows are a trap the constant-θ null does not close: when the bias changes between seasons, any single θ misfits part of the record, and the bookmaker's own belief looks like an edge 17% of the time. Letting the null member switch (`MarketEProcess(max_changes=C)`, one Viterbi step per match over the members) brings that to zero, and the guarantee holds for every switching path at once. Switches cost power, because the adversary gets to place them in hindsight: three anywhere cost 19 points, ten cost 85. Allowing the switches only at season starts (`periods=season`) shrinks the adversary's choice from thousands of positions to a handful, and keeps 95% of the power. In these simulations it also produced no false alarms when the true changes fell mid-season, though that case is outside its guarantee. Choose C and the periods from how the book plausibly reprices, before looking. The Shin row is reassuring in the other direction: the power family already absorbs Shin-style shading here, so the union null (`NullFamily.robust()`) is cheap insurance rather than a necessity.
+
+### 3. The garden of forking paths: an agent tries 200 ideas and reports the best
+
+`experiments/agent_search.py`, 500 simulated leagues per world (`results/agent_search.json`). An agent builds 200 plausible betting ideas ("these teams are underrated", "draws are mispriced", "favourites are shaded"), each a small tilt of the market price, backtests all of them on 6 seasons (2,280 matches) and keeps the best. Then each referee judges the winner.
+
+| Referee | No real edge anywhere: false alarms | One real idea among the 200: found |
+|---|---:|---:|
+| Diebold-Mariano on the winner, ignoring the search | **32.2%** | 86.4% |
+| Same test, Bonferroni (0.05 / 200) | 0.0% | 21.6% |
+| Hansen SPA (whole search, correlation-aware) | 1.2% | 32.0% |
+| Deflated Sharpe ratio > 0.95 | 0.0% | 3.0% |
+| **Forward: commit the winner, run the e-process on the next 6 seasons** | **0.0%** | **87.6%** |
+
+Probability of backtest overfitting (CSCV) across the 200 variants: 0.52 with no edge, 0.25 with one. The backtest picked the real idea 95.6% of the time.
+
+With no edge anywhere, a third of these searches produce a "significant" winner. The corrections that account for the search (Bonferroni, SPA, deflated Sharpe) stop the false alarms but then miss a real idea most of the time, because 2,280 matches is not enough to separate it from 199 lucky neighbours after paying for the search. The forward route spends the backtest only on *choosing*, then proves the choice on fresh matches with a test that can be checked after every match: no false alarms and the highest power of the lot. The cost is time, not statistics: the proof arrives during the next seasons, not today. That is what the proof-of-edge ledger is for.
+
+### 4. A real betting record: 5,040 bets from a free Elo model
+
+![Real bet log](figures/real_bet_log.png)
+
+`experiments/real_bet_log.py` on `examples/naive_elo_bets.csv`: every bet the v0.2 Elo model would have placed on the 2023-25 holdout of six European leagues, at average closing odds, with Pinnacle's de-margined closing probability for the same outcome (`results/real_bet_log.json`).
+
+| Question | Method (valid at any stopping time unless noted) | Answer |
+|---|---|---|
+| Is the ROI above zero? | betting confidence sequence | -14.2%, 95% band -20.5% to -6.4%: **no, clearly losing** |
+| Do the picks win more often than the sharp close says? | bet-log e-process, one-sided | max e = 1.45, anytime p = 0.69: **no** |
+| ...or less often (adverse selection)? | same, two-sided | 91 fewer wins than the close implied; peak e = 16.8, anytime p = 0.059: **suggestive, not proven** |
+| Is the closing price itself calibrated on these picks? | CORP decomposition + resampling test (fixed sample) | Brier 0.1802 = miscalibration 0.0018 − discrimination 0.0252 + uncertainty 0.2036; p = 0.20: **yes, no evidence otherwise** |
+| Is the Sharpe ratio real? | probabilistic Sharpe ratio (fixed sample) | PSR = 0.000; minimum track record to prove an edge: infinite, because the Sharpe ratio is negative |
+
+The closing price was well calibrated on exactly the bets this model chose, so the losses are not bad luck against a mispriced market: the model picks outcomes the market had right. A bettor watching the ROI band after every bet could have stopped at bet 2,811, when it first excluded zero, with a conclusion that is valid despite the watching.
+
+### 5. Proof of edge, and four ways to cheat it
+
+`python examples/proof_of_edge.py` (simulated league, 1,140 matches, model twice as sharp as the bookmaker):
+
+```
+VALID certificate: 1140 settled events, e-value 25.39, anytime p 0.0225, log-loss gain anytime CS [-0.0272, +0.0336]
+  evidence first reached e = 20 after 861 of 1140 matches
+Cheat 1: change one revealed forecast to back the winner, then rebuild every hash
+  INVALID certificate: problem: event m0000: revealed forecast does not match commitment
+Cheat 2: delete a losing match (commitment and result), then rebuild every hash
+  INVALID certificate: problem: anchor at entry 21: anchored head is not the chain head at that point
+Cheat 3: delete only the result of a losing match, keep its commitment
+  INVALID certificate: problem: 1 committed event(s) finished but never settled, e.g. ['m0018']
+Cheat 4: reorder the results so the evidence peaks earlier, then rebuild every hash
+  still VALID, but the verifier re-sorts by kick-off: max log e 3.796, same as the honest file (3.796)
+```
+
+Cheat 2 is caught here because the cheater kept the old anchor records. A careful cheater would rewrite those too, and then only checking the published anchors catches it: `ladder-holdout verify` lists every anchor head with where and when it was published, and `--require-anchors` fails any forecast not anchored before its event. That is the honest boundary of what a self-produced file can prove.
+
+![Evidence paths](figures/evidence_paths.png)
+
+*Simulated (seeded). The sharp model's information evidence passes e = 20 early and keeps growing; turning that information into profit against a 5% margin takes far longer. The pure-noise model touches e = 20 for a moment near match 50: in this simulation the bookmaker's prices are themselves noisy, so the null "the market is calibrated" is false and a lucky noise model can catch it briefly. Across 200 leagues that happened 3% of the time (the noise 1.0 row of the power table).*
+
+## How it works
+
+**Information: a test martingale against the market.** For event t with outcomes k, the model gives p_t, the market gives fair probabilities q_t (decimal odds with the margin removed). Fix a bettor who believes r_t = λ p_t + (1 − λ) q_t. Under the null "outcomes follow q_t", the product E_t(λ) = Π_s r_s(y_s) / q_s(y_s) is a nonnegative martingale with mean 1, *whatever the model does between events*, because each p_s is fixed before y_s is drawn. Mixing over a grid of λ with a uniform prior (a universal portfolio) keeps the martingale property and adapts to how much of the model to trust; the posterior mean of λ is reported. Ville's inequality gives P(sup_t E_t ≥ 1/α) ≤ α, so the test can be checked after every event and stopped at any time, and `anytime_p = 1 / max_t E_t` is a valid p-value at any stopping time.
+
+**Margin-robust null via universal inference.** With odds, q is not observed; it depends on how the margin is removed. `NullFamily.power()` (and `.shin()`) define a family q_θ. The e-value divides the mixture numerator by sup_θ Π_s q_{θ,s}(y_s), the best-fitting null member chosen in hindsight (Wasserman, Ramdas and Balakrishnan, 2020). It is bounded by the martingale for the true θ, so validity holds for every member simultaneously, at the cost of a little power. `NullFamily.union()` (for example `NullFamily.robust()`, power and Shin together) widens the family, and `max_changes=C` lets the true member switch up to C times: the denominator becomes the likelihood of the best member path with at most C switches, kept up to date by one Viterbi step per event (O(C × members) work), and the statistic is still bounded by the martingale for the true path.
+
+**Profit: Kelly wealth at the real odds.** `KellyWealthEProcess` runs bettors that stake exact multi-outcome Kelly fractions (Smoczynski and Tomkins, 2010) for beliefs λ p + (1 − λ) q, scaled by 1/4, 1/2, 1, and paid at the quoted odds, margin included. Under the null "no outcome has positive expected value at the quoted odds" every such bettor's wealth is a nonnegative supermartingale, so the same Ville bound applies. This is the stricter question and the one that matters for money.
+
+**Accuracy: confidence sequences for the log-loss gain.** Two intervals that hold at every time simultaneously: an exact one for bounded observations (hedged-capital betting CS, Waudby-Smith and Ramdas, 2024, with a predictable plug-in bet and endpoints rounded outward), and an asymptotic one from a Gaussian mixture (time-uniform central limit theory, Waudby-Smith, Arnold, Wu, Wang and Ramdas, 2024), which is much tighter but only valid as n grows. Diebold-Mariano with Newey-West variance and the Harvey-Leybourne-Newbold correction is reported for reference, labelled as a fixed-sample test.
+
+**Precommitment ledger.** `PrecommitLedger.commit()` publishes SHA-256(event id, probabilities, 16-byte random nonce) before the event; nothing about the forecast leaks. `settle()` reveals forecast and nonce with the odds and result. Every entry is hash-chained. `verify_certificate()` recomputes from the file alone: chain integrity, one commitment per event and before its start, digest match on every reveal, no finished event left unsettled, anchors consistent with the chain, and the e-value and confidence sequence recomputed in canonical order (kick-off time, then id) so the producer cannot reorder events to inflate the running maximum. Because the evidence is a test martingale, the producer may retrain or switch models between events as often as they like, and may skip events, as long as the decision is made before the outcome; none of that inflates the false-alarm rate.
+
+**Batch tools for a finished backtest** (`inference.py`, `calibration.py`, `sharpe.py`): stationary bootstrap (Politis and Romano) with automatic block length (Politis and White, corrected by Patton, Politis and White); White's Reality Check and Hansen's SPA test (consistent, lower, upper p-values) for "is the best of M models really better than the benchmark?"; the Hansen, Lunde and Nason model confidence set; the CORP decomposition of Brier or log score into miscalibration, discrimination and uncertainty via isotonic regression (Dimitriadis, Gneiting and Jordan, 2021) with a resampling calibration test; probabilistic and deflated Sharpe ratios, minimum track record length and the probability of backtest overfitting by combinatorially symmetric cross-validation (Bailey and López de Prado). The special functions (normal, Student t, chi-square, incomplete beta) are implemented in `_special.py` and checked against scipy in the tests.
+
+**Known-truth simulator** (`simulate.py`): double round-robin leagues with Poisson goals and mean-reverting team strengths, a bookmaker that sees the truth through noise and quotes odds with a margin and a favourite-longshot bias, and models of any chosen sharpness. Every experiment above can be checked against the exact truth.
+
+## Real football: the full battery
+
+`python experiments/real_football_referee.py` runs the referee on the six-league football-data.co.uk holdout (Elo and two blends against Pinnacle's close with the margin-robust null, and against the average bookmaker), then Hansen's SPA over 45 Elo variants tried on the holdout, and the 90% model confidence set. The data host could not be reached from the environment this version was built in, so that script was not run on real data here and no real-data numbers from it are claimed; `--smoke` runs the identical pipeline on simulated data in the same format, and a test does exactly that in CI. The v0.2 real-data results it extends (Elo and Poisson models rejected against the closing line) are in the second half of this README.
+
+## What is new here, and what is not
+
+The pieces are established statistics, cited above. Closely related work: Choe and Ramdas, "Comparing sequential forecasters" (arXiv 2110.00115), anytime-valid comparison of two forecasters by e-processes and confidence sequences; Henzi and Ziegel, "Valid sequential inference on probability forecast performance" (Biometrika, 2022); Arnold, Henzi and Ziegel on sequentially valid calibration tests; Shafer and Vovk's game-theoretic probability, where testing by betting starts. What this repository contributes is the combination for betting markets specifically: a composite null over margin-removal methods so the bookmaker's bias cannot be claimed as skill, extended to a bookmaker whose bias drifts (a switching null whose universal-inference denominator is computed online by a Viterbi recursion, optionally only at season starts), an accuracy comparison against every margin removal at once by an intersection-union bound, a separate margin-inclusive profit test, a commit-reveal ledger whose certificate anyone can recompute offline including checks for dropped events and reordering, measured failure rates of the usual tests on a known-truth simulator, and an honest application to a real betting record. If you know of prior work that already does this combination, please open an issue and it will be cited.
+
+## Limits
+
+- Validity assumes each forecast is fixed before its outcome and that, under the null, outcomes follow the market's fair price given the past. Within-matchday dependence between events is not modelled; the information test treats events as sequential in kick-off order.
+- The margin-robust null covers the de-vig families you give it (power, Shin, or both), with one member for the whole record or, with `max_changes=C`, a member that may switch up to C times. A bias that drifts more often than that, or depends on the match in a way none of the families describes, is outside the null, and the test could then reject because of the bookmaker, not the model. Each allowed switch costs power (section 2b).
+- The profit test uses the quoted odds and ignores limits, stake caps, account restrictions and odds moving after the forecast. Real profit is harder than this test.
+- The exact confidence sequence for the accuracy gain is valid for any distribution but wide; the asymptotic one is tight but only valid as n grows.
+- A certificate proves the forecasts were fixed relative to its anchors. It cannot prove the producer did not run several ledgers and publish only the best one: register the ledger's first hash publicly before starting, or divide the e-value by the number of ledgers.
+- Simulated results depend on the simulator's assumptions (Poisson goals, log-noise markets). The real-data results use one simple model and public closing odds; they do not show that no edge exists anywhere.
+
+---
+
+## v0.3 and earlier: the Ladder holdout oracle (still included)
+
 A holdout oracle for autonomous research agents. It does three things:
 
 1. **Commits** to the holdout labels before any query (SHA-256 of labels plus a secret nonce, revealed at the end).
 2. **Answers through the Ladder** (Blum and Hardt, 2015): a new score is released only if it beats the best released score by more than `step`; otherwise the previous best is repeated.
 3. **Logs every query** in a hash chain, so a published log can be checked for tampering or dropped entries.
 
-The Ladder and reusable-holdout ideas are from the literature. What this repo adds is a small, tested implementation plus an experiment on how it behaves, aimed at agents that run many adaptive backtests.
+The Ladder and reusable-holdout ideas are from the literature. What this part adds is a small, tested implementation plus an experiment on how it behaves, aimed at agents that run many adaptive backtests.
 
-## In plain English
+
+### In plain English
 
 Many people build a betting or forecasting model, test it on old data over and over, keep the version that looks best, and then believe the result. That is how a model that has no real skill can look brilliant: if you try enough versions, one will look good by luck. This project is a referee for that problem.
 
@@ -20,7 +213,7 @@ Many people build a betting or forecasting model, test it on old data over and o
 
 What happened when I tested it on real data: simple football models (Elo, Poisson ratings) and a simple correction to Kalshi weather prices did not beat the market, and the referee said so. If you had bet on every disagreement, you would have lost about 14 to 16 percent of what you staked over thousands of bets. The value of the project is that it tells you that cheaply, before you risk money. It does not predict winners, and it is not betting advice.
 
-## Install and try it
+### Install and try it
 
 ```bash
 pip install -e ".[dev]"
@@ -30,17 +223,17 @@ python examples/quickstart.py
 
 `examples/quickstart.py` commits to a (synthetic) holdout, submits a better and an unchanged model through `PairedGate`, and verifies the query log. Gate steps are in scaled units; use `scaled_step(step_in_log_loss)` to convert.
 
-## Status
+### Status
 
 - Core: `ladder.py` (Ladder, commitment, hash-chained log), `paired_gate.py` (paired-difference gate), `adapters.py` (1X2 probabilities to scaled gate inputs).
 - Real data, free: `football_data.py` loads public results and closing odds; `experiments/real_market_gate.py` runs the gate on them.
 - Read-only market tool: `market.py` compares a model probability with a live Kalshi or Polymarket quote. It abstains unless the gate validated the model.
 - `cli.py`: `ladder-holdout gate` for any model's predictions CSV.
 - `audit.py`: bet-log auditor (significance, closing-line value, bets needed).
-- 35 tests pass (`pytest`). CI runs them on Python 3.10 and 3.12. Everything runs with no API key and no paid service.
+- CI runs the tests on Python 3.10 and 3.12. Everything runs with no API key and no paid service.
 - Not wired into Soccer Quant yet.
 
-## Real-data result: would a free model have beaten the market? (no)
+### Real-data result: would a free model have beaten the market? (no)
 
 `python experiments/real_market_gate.py` (downloads about 6 MB of public CSVs once). Six leagues, 2019-20 to 2024-25. Everything is tuned on matches before 2023-07-01 (9,401 matches); the committed holdout is the 4,608 matches after. The incumbent is Pinnacle closing odds with the margin removed. The gate step is 4 standard errors, estimated from development data only.
 
@@ -65,7 +258,7 @@ The Poisson model is slightly better than Elo (0.9983 against 1.0011) and still 
 
 This is one simple model on one data source. It shows the tool behaves sensibly on real data; it does not show that no edge exists anywhere.
 
-## Second market: Kalshi daily-high-temperature contracts (free public API)
+### Second market: Kalshi daily-high-temperature contracts (free public API)
 
 `python experiments/kalshi_calibration.py` pulls settled `KXHIGH*` markets for six cities and their hourly prices (about 2,400 requests, cached, no key). Price = bid/ask midpoint of the last hourly candle at least 24 hours before close. 2,448 markets in 408 city-days (events). The gate works at the event level, because the markets inside one event are not independent.
 
@@ -84,7 +277,7 @@ Calibration, all data pooled. The last column is the gap (resolved YES rate minu
 
 A logistic recalibration fitted on the first 245 events (slope 1.33) was then tested on the later 163 events through the gate: **rejected**. Its mean scaled loss difference on the holdout was +0.0012 (95% CI -0.0003 to +0.0029; positive means slightly worse than the raw price). The interval includes zero, so this is "no demonstrated improvement", not "proven worse". With 163 holdout events the test has low power; a small real bias could be missed. Three months of one product type is a narrow base, and the experiment can be rerun later with `python experiments/kalshi_calibration.py` as more markets settle (cached requests are not repeated).
 
-## Use it on your own model (any sport, any market)
+### Use it on your own model (any sport, any market)
 
 ```bash
 ladder-holdout gate my_predictions.csv --kind 1x2 --out gate_log.json   # or --kind binary
@@ -93,7 +286,7 @@ python -m ladder_holdout.market kalshi <TICKER> --p 0.62 --gate-log gate_log.jso
 
 The CSV has one row per match or market with `split` (dev or holdout), `outcome`, your probabilities (`cand_h,cand_d,cand_a` or `cand_p`) and the incumbent's (`best_*`, for example de-vigged closing odds). The gate sets its step from the dev rows, queries the holdout once, prints ACCEPTED or REJECTED, and writes a hash-chained log you can hand to the market tool. Most models will be rejected, and that is the correct answer to learn before staking money.
 
-## Model vs prediction market (read-only, no orders, not advice)
+### Model vs prediction market (read-only, no orders, not advice)
 
 ```bash
 python -m ladder_holdout.market kalshi KXHIGHNY-26DEC10-T56 --p 0.30 --gate-log my_gate_log.json
@@ -107,7 +300,7 @@ It fetches the public bid and ask, adds the venue fee (Kalshi's published formul
 
 Only a validated model with a gap beyond that prints `SIGNAL`, worded as a hypothesis to test. The module contains no code to place, sign or cancel orders (a test enforces read-only requests). Check your local rules before trading anything anywhere; this is research tooling, not financial advice.
 
-## Bet-log auditor: is my record skill or luck?
+### Bet-log auditor: is my record skill or luck?
 
 ```bash
 python -m ladder_holdout.audit examples/naive_elo_bets.csv
@@ -117,7 +310,7 @@ Input is a CSV with `odds` (decimal), `won` (1 or 0), and optionally `stake` and
 
 On the real 5,040-bet Elo record above it reports ROI -14.2%, p = 1.000 against "no edge", and a closing-line value of -0.054: no evidence of skill. Closing-line value and significance testing are standard ideas in sports-betting analysis; the contribution here is a small, tested, dependency-light tool that also verifies logs and gates models. A positive ROI over a few dozen bets is rarely distinguishable from luck, and the auditor says so.
 
-## What the experiment shows (synthetic data, n = 2000, 20 seeds)
+### What the experiment shows (synthetic data, n = 2000, 20 seeds)
 
 An attacker submits k random candidates, keeps the ones the feedback makes look good, then submits a majority-vote candidate. Every candidate's true error is 0.5, so a published score below 0.5 is overfitting.
 
@@ -147,7 +340,7 @@ Step-size sweep at k = 5000 (published minus true error):
 
 Finer steps give finer resolution but leak more: optimism grows as the step shrinks, though even at 0.0025 it stays well below the plain holdout's -0.31. A genuinely better candidate (true error 0.40) is released as 0.397, so the mechanism does pass real signal through.
 
-## The open problem for Soccer Quant
+### The open problem for Soccer Quant
 
 Soccer Quant's test set is 22,956 matches, and its neighboring models differ by roughly 0.001 to 0.01 in log loss. The default step n^(-1/3) is 0.0352 on a [0,1] loss. With log loss clipped at p >= 0.01 and rescaled, that is about 0.162 in log-loss units, so the default Ladder is far too coarse to rank those models. Using it would hide exactly the differences that matter.
 
@@ -188,12 +381,23 @@ Reading: the assumed 0.15 sits at the pessimistic end for candidates that resemb
 
 Both sides of the trade are real: the 4 SE gate cuts overclaiming from 0.0166 to 0.0007, but it also keeps only 0.0133 of true gain against greedy's 0.0364, because it rejects small real improvements. How large that loss is depends on the assumed jitter distribution (symmetric jitter means some tiny real gains are sitting in the 100+ variants greedy accepts), so do not read the 63% figure as a property of real models. No run ended with negative true gain under any policy.
 
-Directions to test next, none of them done yet:
+Directions to test next:
 - Compute the real per-match sd from Soccer Quant's walk-forward predictions on your Mac and rerun `paired_gate.py` with it.
 - Choose the step from a target resolution and a small fixed query budget (tens of queries, not thousands), then measure leakage with a realistic model-search attack rather than random vectors.
-- Compare against Thresholdout and report which holds up at this n.
+- ~~Compare against Thresholdout~~: done in v0.4, below.
 
-## Limits
+**Thresholdout against the Ladder, same attack** (`experiments/thresholdout_vs_ladder.py`, `results/thresholdout.json`, synthetic as above). `ThresholdoutHoldout` (Dwork et al. 2015) answers with the training score unless the holdout disagrees by more than a noisy threshold (T = 0.04, noise scale 0.01), and spends budget only then. Published minus true error for the attacker's boosted candidate:
+
+| Queries k | Plain holdout | Ladder (step 0.079) | Thresholdout | Thresholdout holdout uses |
+|---:|---:|---:|---:|---:|
+| 10 | -0.0168 | -0.0198 | -0.0073 | 2.7 |
+| 100 | -0.0512 | -0.0238 | -0.0286 | 19.7 |
+| 1000 | -0.1558 | -0.0238 | -0.0423 | 203 |
+| 5000 | -0.3121 | -0.0238 | -0.0799 | 978 |
+
+With ten queries Thresholdout leaks least. By a hundred the Ladder is ahead, and Thresholdout's leakage keeps growing with the budget (to -0.080 at 5,000 queries, still a quarter of the plain holdout's), while the Ladder stays at its rounding floor of -0.024. An honest candidate with true error 0.40 is reported as 0.402 by the plain holdout and by Thresholdout, and 0.397 by the Ladder, so both pass real signal through. For a handful of adaptive queries Thresholdout is the better choice in this setup; for hundreds or more, the Ladder, with the step-size caveat above.
+
+### Limits
 
 - The overfitting and search-agent experiments are synthetic. The real-data result uses one simple model and public closing odds from six leagues; it does not show that no edge exists.
 - The gate's noise estimate comes from development data; if the holdout period differs a lot from it, the step is miscalibrated.

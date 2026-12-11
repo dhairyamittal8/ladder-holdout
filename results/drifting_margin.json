@@ -8,41 +8,63 @@
   "point": {
    "family": "multiplicative",
    "members": 1,
-   "max_changes": 0
+   "max_changes": 0,
+   "season_only": false
   },
   "power": {
    "family": "power",
    "members": 41,
-   "max_changes": 0
+   "max_changes": 0,
+   "season_only": false
   },
   "robust": {
    "family": "union",
    "members": 66,
-   "max_changes": 0
+   "max_changes": 0,
+   "season_only": false
   },
   "power_drift3": {
    "family": "power",
    "members": 41,
-   "max_changes": 3
+   "max_changes": 3,
+   "season_only": false
   },
-  "robust_drift3": {
+  "power_drift3_season": {
+   "family": "power",
+   "members": 41,
+   "max_changes": 3,
+   "season_only": true
+  },
+  "robust_drift3_season": {
    "family": "union",
    "members": 66,
-   "max_changes": 3
+   "max_changes": 3,
+   "season_only": true
   },
   "power_drift10": {
    "family": "power",
    "members": 41,
-   "max_changes": 10
+   "max_changes": 10,
+   "season_only": false
   }
  },
  "rejection_rate": {
   "drift": {
-   "point": 0.735,
-   "power": 0.165,
-   "robust": 0.165,
+   "point": 0.745,
+   "power": 0.17,
+   "robust": 0.16,
    "power_drift3": 0.0,
-   "robust_drift3": 0.0,
+   "power_drift3_season": 0.0,
+   "robust_drift3_season": 0.0,
+   "power_drift10": 0.0
+  },
+  "drift_mid": {
+   "point": 0.675,
+   "power": 0.19,
+   "robust": 0.19,
+   "power_drift3": 0.0,
+   "power_drift3_season": 0.0,
+   "robust_drift3_season": 0.0,
    "power_drift10": 0.0
   },
   "shin": {
@@ -50,17 +72,19 @@
    "power": 0.0,
    "robust": 0.0,
    "power_drift3": 0.0,
-   "robust_drift3": 0.0,
+   "power_drift3_season": 0.0,
+   "robust_drift3_season": 0.0,
    "power_drift10": 0.0
   },
   "edge": {
    "point": 1.0,
    "power": 0.995,
    "robust": 0.995,
-   "power_drift3": 0.8,
-   "robust_drift3": 0.795,
-   "power_drift10": 0.14
+   "power_drift3": 0.81,
+   "power_drift3_season": 0.95,
+   "robust_drift3_season": 0.95,
+   "power_drift10": 0.145
   }
  },
- "seconds": 167.1
+ "seconds": 190.7
 }

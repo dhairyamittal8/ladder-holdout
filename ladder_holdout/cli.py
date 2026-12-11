@@ -70,7 +70,7 @@ def _load_referee(path: str):
     cols = list(rows[0].keys())
     sfx = [c[len("model_"):] for c in cols if c.startswith("model_")]
     if len(sfx) < 2 or "outcome" not in cols:
-        raise SystemExit("need an `outcome` column and at least two `model_<k>` columns")
+        raise SystemExit("need an `outcome` column and at least two `model_<k>` columns (optional `period`, e.g. the season)")
     if all(f"odds_{k}" in cols for k in sfx):
         mk, kw = "odds_", "odds"
     elif all(f"market_{k}" in cols for k in sfx):
@@ -80,7 +80,10 @@ def _load_referee(path: str):
     p = np.array([[float(r[f"model_{k}"]) for k in sfx] for r in rows])
     m = np.array([[float(r[mk + k]) for k in sfx] for r in rows])
     y = np.array([int(r["outcome"]) for r in rows])
-    return p, y, {kw: m}
+    out = {kw: m}
+    if "period" in cols:
+        out["periods"] = [r["period"] for r in rows]
+    return p, y, out
 
 
 def run_referee(path: str, null: str = "power", alpha: float = 0.05, max_changes: int = 0) -> dict:

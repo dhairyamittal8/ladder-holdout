@@ -101,3 +101,17 @@ def test_accuracy_against_every_devig_member_is_no_looser_than_proportional_and_
     assert "proportional de-vig only" in _verdict(r)
     fam["lower_asymptotic"] = 0.0005
     assert "accuracy: model better (asymptotic CS only)" in _verdict(r)
+
+
+def test_cli_reads_period_column_and_max_changes(tmp_path, capsys):
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "examples"))
+    import make_demo_csv
+
+    path = make_demo_csv.main(tmp_path / "demo.csv")
+    r = run_referee(str(path), null="power", max_changes=2)
+    assert r["information"]["null_max_changes"] == 2
+    assert main(["referee", str(path), "--null", "robust", "--max-changes", "2"]) in (0, None)
+    assert "null union" in capsys.readouterr().out

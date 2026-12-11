@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.0
+Anytime-valid, tamper-evident proof of edge on top of the Ladder holdout.
+- `MarketEProcess` (`eprocess.py`): test martingale against the market with a universal-portfolio numerator over the trust weight lambda; composite margin-robust null by universal inference over de-vig families (power, Shin, or their union via `NullFamily.union` / `NullFamily.robust`); optional drifting null member with at most C switches (`max_changes`, Viterbi denominator), restricted to period starts with `periods`.
+- `KellyWealthEProcess`: margin-inclusive profit test with exact multi-outcome Kelly bettors at the quoted odds. `bet_log_eprocess` for a bet record against the closing price.
+- `BettingCS` (hedged-capital confidence sequence, endpoints rounded outward), `betting_cs_batch` (vectorised over many sequences), `asymptotic_cs` (time-uniform CLT).
+- `referee()` and `ladder-holdout referee`: information, profit and accuracy as three separate anytime-valid answers; accuracy is also checked against every de-vig member at once (intersection-union lower bound), so a better margin removal is not called "more accurate".
+- `PrecommitLedger` / `verify_certificate` (`ledger.py`) and `ladder-holdout verify`: commit-reveal SHA-256 forecasts, hash chain, anchors (`--require-anchors`), dropped-event and reorder checks, evidence recomputed from the file alone.
+- Batch inference: Diebold-Mariano with HAC and HLN, stationary bootstrap with automatic block length, White Reality Check, Hansen SPA, model confidence set (`inference.py`); CORP decomposition and calibration test (`calibration.py`); PSR, DSR, MinTRL, PBO by CSCV (`sharpe.py`); special functions checked against scipy (`_special.py`).
+- `ThresholdoutHoldout` (Dwork et al. 2015) with the same commitment and log as the Ladder.
+- Known-truth league simulator (`simulate.py`) and experiments: peeking and margin choice, power, drifting margin, agent search over 200 ideas, Thresholdout vs Ladder, a real 5,040-bet record, a real-football battery (offline smoke mode), proof-of-edge demo with four cheats.
+- Fix during development: the betting CS no longer rounds its endpoints inward.
+
 ## 0.3.1
 - Event-clustered bootstrap intervals for the Kalshi calibration table and the holdout difference; README claims hedged accordingly (no bin shows a gap distinguishable from zero).
 - `ladder-holdout gate` CLI for any model's predictions CSV (1x2 or binary), writes a verifiable gate log.
