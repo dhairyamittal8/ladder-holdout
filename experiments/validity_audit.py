@@ -53,6 +53,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from ladder_holdout.eprocess import (  # noqa: E402
+    CALIBRATION_SHIFTS,
     CalibrationEProcess,
     KellyWealthEProcess,
     MarketEProcess,
@@ -223,43 +224,65 @@ def _calibration_forecasts(kind: str, n: int, rng) -> np.ndarray | None:
     return None
 
 
-def calibration_audit(reps: int = 1000, n: int = 1500) -> dict:
-    """H: false alarms of CalibrationEProcess when the model is calibrated, and its power when it is not."""
-    rng = np.random.default_rng(13)
+def _calibration_rep(args) -> tuple[bool, bool, bool]:
+    """One calibrated record: (tempering test rejected, wide test rejected, wide test named an outcome)."""
+    kind, seed, n = args
+    rng = np.random.default_rng(seed)
+    p = _calibration_forecasts(kind, n, rng)
+    if p is None:  # adaptive: a confident guess at whatever has won most often so far
+        counts = np.ones(3)
+        p = np.empty((n, 3))
+        y = np.empty(n, dtype=int)
+        for t in range(n):
+            f = counts / counts.sum()
+            p[t] = 0.5 * f ** 3 / (f ** 3).sum() + 0.5 * rng.dirichlet([2.0, 2.0, 2.0])
+            y[t] = rng.choice(3, p=p[t])
+            counts[y[t]] += 1
+    else:
+        y = draw(p, rng)
     thr = math.log(1 / ALPHA)
-    res: dict = {"null": {}, "power": {}, "events": n, "reps": reps,
-                 "binomial_se_at_alpha": math.sqrt(ALPHA * (1 - ALPHA) / reps)}
-    for kind in ("football", "sharp", "flat", "adaptive"):
-        hits = 0
-        for _ in range(reps):
-            p = _calibration_forecasts(kind, n, rng)
-            if p is None:  # adaptive: a confident guess at whatever has won most often so far
-                counts = np.ones(3)
-                p = np.empty((n, 3))
-                y = np.empty(n, dtype=int)
-                for t in range(n):
-                    f = counts / counts.sum()
-                    p[t] = 0.5 * f ** 3 / (f ** 3).sum() + 0.5 * rng.dirichlet([2.0, 2.0, 2.0])
-                    y[t] = rng.choice(3, p=p[t])
-                    counts[y[t]] += 1
-            else:
-                y = draw(p, rng)
-            ce = CalibrationEProcess(alpha=ALPHA)
-            ce.run(p, y)
-            hits += ce.max_log_e >= thr
-        res["null"][kind] = hits / reps
-    for beta_true, label in ((0.8, "overconfident (truth = p ** 0.8)"), (1.25, "underconfident (truth = p ** 1.25)")):
-        hits, means = 0, []
-        for _ in range(max(reps // 4, 50)):
-            p = _calibration_forecasts("football", n, rng)
-            t = p ** beta_true
-            y = draw(t / t.sum(axis=1, keepdims=True), rng)
-            ce = CalibrationEProcess(alpha=ALPHA)
-            ce.run(p, y)
-            hits += ce.max_log_e >= thr
-            means.append(ce.beta_mean)
-        res["power"][label] = {"detected": hits / max(reps // 4, 50), "mean_suggested_tempering": float(np.mean(means))}
-    res["max_null_rejection_rate"] = max(res["null"].values())
+    plain = CalibrationEProcess(alpha=ALPHA)
+    plain.run(p, y)
+    wide = CalibrationEProcess(alpha=ALPHA, shifts=CALIBRATION_SHIFTS)
+    wide.run(p, y)
+    return plain.max_log_e >= thr, wide.max_log_e >= thr, "outcome_flag" in wide.summary()
+
+
+def _calibration_power(args) -> tuple[bool, float, bool, bool]:
+    kind, seed, n = args
+    rng = np.random.default_rng(seed)
+    p = _calibration_forecasts("football", n, rng)
+    t = p ** 0.8 if kind == "over" else p ** 1.25 if kind == "under" else p * np.exp([0.0, 0.25, 0.0])
+    y = draw(t / t.sum(axis=1, keepdims=True), rng)
+    plain = CalibrationEProcess(alpha=ALPHA)
+    plain.run(p, y)
+    wide = CalibrationEProcess(alpha=ALPHA, shifts=CALIBRATION_SHIFTS)
+    wide.run(p, y)
+    f = wide.summary().get("outcome_flag")
+    return plain.rejected, plain.beta_mean, wide.rejected, bool(f) and f["outcome"] == 1 and f["direction"] == "underrated"
+
+
+def calibration_audit(reps: int = 1000, n: int = 1500) -> dict:
+    """H: false alarms of CalibrationEProcess (tempering only, and with per-outcome offsets as the referee runs it)
+    when the model is calibrated, and power when it is not."""
+    res: dict = {"null_tempering": {}, "null_with_offsets": {}, "named_an_outcome_under_null": {}, "power": {},
+                 "events": n, "reps": reps, "binomial_se_at_alpha": math.sqrt(ALPHA * (1 - ALPHA) / reps)}
+    with Pool(WORKERS) as pool:
+        for i, kind in enumerate(("football", "sharp", "flat", "adaptive")):
+            rows = pool.map(_calibration_rep, [(kind, 20_000 + 10_000 * i + r, n) for r in range(reps)])
+            res["null_tempering"][kind] = float(np.mean([r[0] for r in rows]))
+            res["null_with_offsets"][kind] = float(np.mean([r[1] for r in rows]))
+            res["named_an_outcome_under_null"][kind] = float(np.mean([r[2] for r in rows]))
+        labels = {"over": "overconfident (truth = p ** 0.8)", "under": "underconfident (truth = p ** 1.25)",
+                  "draw": "underrates draws (truth = p * exp(0.25) on the draw)"}
+        for i, kind in enumerate(labels):
+            m = max(reps // 4, 50)
+            rows = pool.map(_calibration_power, [(kind, 70_000 + 10_000 * i + r, n) for r in range(m)])
+            res["power"][labels[kind]] = {"tempering_detected": float(np.mean([r[0] for r in rows])),
+                                          "mean_suggested_tempering": float(np.mean([r[1] for r in rows])),
+                                          "with_offsets_detected": float(np.mean([r[2] for r in rows])),
+                                          "with_offsets_named_the_draw": float(np.mean([r[3] for r in rows]))}
+    res["max_null_rejection_rate"] = max(max(res["null_tempering"].values()), max(res["null_with_offsets"].values()))
     return res
 
 

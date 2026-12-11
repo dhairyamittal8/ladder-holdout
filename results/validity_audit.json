@@ -356,25 +356,47 @@
   }
  },
  "calibration": {
-  "null": {
-   "football": 0.036,
-   "sharp": 0.031,
-   "flat": 0.019,
-   "adaptive": 0.03
+  "null_tempering": {
+   "football": 0.039,
+   "sharp": 0.035,
+   "flat": 0.013,
+   "adaptive": 0.031
+  },
+  "null_with_offsets": {
+   "football": 0.044,
+   "sharp": 0.044,
+   "flat": 0.026,
+   "adaptive": 0.036
+  },
+  "named_an_outcome_under_null": {
+   "football": 0.004,
+   "sharp": 0.008,
+   "flat": 0.001,
+   "adaptive": 0.002
   },
   "power": {
    "overconfident (truth = p ** 0.8)": {
-    "detected": 0.796,
-    "mean_suggested_tempering": 0.8030091413446813
+    "tempering_detected": 0.808,
+    "mean_suggested_tempering": 0.8003660351477544,
+    "with_offsets_detected": 0.784,
+    "with_offsets_named_the_draw": 0.0
    },
    "underconfident (truth = p ** 1.25)": {
-    "detected": 0.92,
-    "mean_suggested_tempering": 1.250572419538233
+    "tempering_detected": 0.904,
+    "mean_suggested_tempering": 1.246323013109933,
+    "with_offsets_detected": 0.88,
+    "with_offsets_named_the_draw": 0.0
+   },
+   "underrates draws (truth = p * exp(0.25) on the draw)": {
+    "tempering_detected": 0.312,
+    "mean_suggested_tempering": 0.8875314694100059,
+    "with_offsets_detected": 0.716,
+    "with_offsets_named_the_draw": 0.592
    }
   },
   "events": 1500,
   "reps": 1000,
   "binomial_se_at_alpha": 0.006892024376045111,
-  "max_null_rejection_rate": 0.036
+  "max_null_rejection_rate": 0.044
  }
 }
