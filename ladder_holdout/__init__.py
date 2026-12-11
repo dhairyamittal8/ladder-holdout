@@ -18,6 +18,7 @@ from .eprocess import (
     kelly_fractions,
 )
 from .ledger import PrecommitLedger, verify_certificate
+from .multiple import Leaderboard, OnlineEFDR, e_bh
 from .referee import referee
 
 __version__ = "0.4.0"
@@ -38,6 +39,9 @@ __all__ = [
     "asymptotic_cs",
     "bet_log_eprocess",
     "devig",
+    "Leaderboard",
+    "OnlineEFDR",
+    "e_bh",
     "kelly_fractions",
     "PrecommitLedger",
     "verify_certificate",

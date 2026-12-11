@@ -1,0 +1,61 @@
+{
+ "synthetic": true,
+ "reps": 500,
+ "models": 150,
+ "real_edge_models": 22,
+ "alpha": 0.05,
+ "seasons": 10,
+ "rounds": 380,
+ "methods": {
+  "each_at_20": {
+   "fdr": 0.07486906769628669,
+   "p_any_false": 0.806,
+   "power": 0.9026363636363637,
+   "mean_certified": 21.46,
+   "median_rounds_to_certify": 83.0
+  },
+  "online_bonferroni": {
+   "fdr": 0.0008869047619047618,
+   "p_any_false": 0.01,
+   "power": 0.4807272727272727,
+   "mean_certified": 10.586,
+   "median_rounds_to_certify": 180.0
+  },
+  "e_lond": {
+   "fdr": 0.000557207498383969,
+   "p_any_false": 0.008,
+   "power": 0.4760909090909091,
+   "mean_certified": 10.482,
+   "median_rounds_to_certify": 187.0
+  },
+  "e_lond_m_known": {
+   "fdr": 0.003507108846269568,
+   "p_any_false": 0.06,
+   "power": 0.6964545454545455,
+   "mean_certified": 15.384,
+   "median_rounds_to_certify": 153.0
+  },
+  "e_lond_model": {
+   "fdr": 0.0005151515151515151,
+   "p_any_false": 0.004,
+   "power": 0.31672727272727275,
+   "mean_certified": 6.972,
+   "median_rounds_to_certify": 213.0
+  },
+  "e_lond_model_m_known": {
+   "fdr": 0.0008869047619047618,
+   "p_any_false": 0.01,
+   "power": 0.475,
+   "mean_certified": 10.46,
+   "median_rounds_to_certify": 186.0
+  },
+  "e_bh_end": {
+   "fdr": 0.0005113237639553429,
+   "p_any_false": 0.008,
+   "power": 0.633,
+   "mean_certified": 13.934,
+   "median_rounds_to_certify": 278.0
+  }
+ },
+ "seconds": 347.6
+}

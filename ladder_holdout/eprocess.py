@@ -228,6 +228,10 @@ class MarketEProcess:
         else:
             q_ref = _check_probs(market_probs)
             q_null = q_ref[None, :]
+        return self._advance(p, y, q_null, q_ref, period)
+
+    def _advance(self, p, y: int, q_null, q_ref, period=None) -> float:
+        """One event from already-checked inputs: q_null (G, K) null members, q_ref (K,) the bettor's market part."""
         if q_ref.shape != p.shape:
             raise ValueError("model and market must have the same number of outcomes")
         r_y = self.lambdas * p[y] + (1.0 - self.lambdas) * q_ref[y]

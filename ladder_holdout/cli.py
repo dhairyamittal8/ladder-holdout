@@ -8,6 +8,12 @@
     ladder-holdout ledger settle book.json --csv results.csv              # event_id,outcome,odds_<k> or market_<k>
     ladder-holdout ledger anchor book.json [--where "git commit 1a2b3c"]  # print the head / record where you published it
     ladder-holdout ledger status|certify book.json [--out cert.json]
+    ladder-holdout leaderboard many_models.csv [--max-models 50]       # many models at once, FDR-controlled
+
+leaderboard CSV: like the referee CSV, but with one block of columns per model, named m.<model>.<k> (for example
+m.elo.h,m.elo.d,m.elo.a). Leave a model's cells empty for events before it was submitted (or that it sat out).
+Certification uses asynchronous e-LOND, so the expected share of certified models with no edge stays below alpha
+however many models are tried and however their results depend on each other.
 
 referee CSV: one row per event, in time order. Columns `outcome` (0..K-1), `model_<k>` for each outcome k, and
 either `odds_<k>` (decimal odds, margin included) or `market_<k>` (fair probabilities, e.g. an exchange mid),
@@ -95,6 +101,54 @@ def run_referee(path: str, null: str = "power", alpha: float = 0.05, max_changes
     from .referee import referee
     p, y, market = _load_referee(path)
     return referee(p, y, alpha=alpha, null=null, max_changes=max_changes, **market)
+
+
+def run_leaderboard(path: str, null: str = "robust", alpha: float = 0.05, max_changes: int = 0,
+                    max_models: int | None = None, scope: str = "model") -> dict:
+    from .eprocess import NullFamily
+    from .multiple import Leaderboard, uniform_gamma
+    rows = list(csv.DictReader(open(path, newline="")))
+    if not rows:
+        raise SystemExit("empty CSV")
+    cols = list(rows[0].keys())
+    models: dict[str, list[str]] = {}
+    for c in cols:
+        if c.startswith("m.") and c.count(".") >= 2:
+            name, k = c[2:].rsplit(".", 1)
+            models.setdefault(name, []).append(k)
+    if not models or "outcome" not in cols:
+        raise SystemExit("need an `outcome` column and model columns named m.<model>.<k>")
+    sfx = next(iter(models.values()))
+    if any(v != sfx for v in models.values()):
+        raise SystemExit("every model needs the same outcome columns, in the same order")
+    if all(f"odds_{k}" in cols for k in sfx):
+        mk, kw = "odds_", "odds"
+    elif all(f"market_{k}" in cols for k in sfx):
+        mk, kw = "market_", "market_probs"
+    else:
+        raise SystemExit(f"need odds_<k> or market_<k> columns for the suffixes {sfx}")
+    fam = {"point": NullFamily.point, "power": NullFamily.power, "shin": NullFamily.shin, "robust": NullFamily.robust}[null]()
+    board = Leaderboard(alpha=alpha, null=fam, max_changes=max_changes, scope=scope,
+                        gamma=uniform_gamma(max_models) if max_models else None)
+    log = []
+    for i, r in enumerate(rows):
+        fc = {}
+        for name in models:
+            cells = [r[f"m.{name}.{k}"].strip() for k in sfx]
+            if all(cells):
+                if name not in board.names:
+                    board.submit(name)
+                fc[name] = [float(x) for x in cells]
+            elif any(cells):
+                raise SystemExit(f"row {i + 1}: model {name} has some but not all of its cells")
+        if not fc:
+            continue
+        mkt = [float(r[mk + k]) for k in sfx]
+        new = board.event(int(r["outcome"]), fc, period=r.get("period"), **{kw: mkt})
+        log += [{"model": m, "event": i + 1} for m in new]
+    return {"events": len(rows), "models": len(board.names), "alpha": alpha, "scope": scope, "certified_log": log,
+            "table": board.table(),
+            "gamma": f"equal shares 1/{max_models}" if max_models else "default (number of models not fixed)"}
 
 
 def run_verify(path: str, require_anchors: bool = False) -> tuple[bool, str]:
@@ -217,7 +271,30 @@ def main(argv=None) -> int:
     lg.add_argument("--market", help="comma-separated fair prices")
     lg.add_argument("--where", help="for anchor: where the current head was published (records it in the chain)")
     lg.add_argument("--out", default="certificate.json")
+    lb = sub.add_parser("leaderboard", help="many models against one market, certified with false discovery rate control")
+    lb.add_argument("csv")
+    lb.add_argument("--null", choices=["point", "power", "shin", "robust"], default="robust")
+    lb.add_argument("--max-changes", type=int, default=0)
+    lb.add_argument("--alpha", type=float, default=0.05)
+    lb.add_argument("--max-models", type=int, help="the most models that will ever be submitted (equal error shares)")
+    lb.add_argument("--scope", choices=["model", "board"], default="model",
+                    help="model: each model's own null, 'adds nothing to the market' (default); board: the market is "
+                         "calibrated given everything on the board (more power; meant for models on different markets)")
+    lb.add_argument("--json", help="write the full result here")
     a = ap.parse_args(argv)
+    if a.cmd == "leaderboard":
+        r = run_leaderboard(a.csv, a.null, a.alpha, a.max_changes, a.max_models, a.scope)
+        print(f"{r['events']} events, {r['models']} models, FDR level {a.alpha}, null scope {a.scope} ({r['gamma']}). "
+              "Research output only, not advice.")
+        what = "adjusted max e" if a.scope == "model" else "e"
+        for row in r["table"]:
+            mark = f"CERTIFIED at event {row['certified_at']}" if row["certified"] else f"needs {row['bar_now']:.3g}"
+            print(f"  {row['model']:<20} scored {row['events_scored']:>6}  max e {row['max_e']:>10.3g}  "
+                  f"{what} {row['evidence']:>9.3g}  {mark}")
+        if a.json:
+            json.dump(r, open(a.json, "w"), indent=1, default=float)
+            print(f"full result written to {a.json}")
+        return 0
     if a.cmd == "ledger":
         return run_ledger(a)
     if a.cmd == "referee":
