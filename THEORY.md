@@ -217,6 +217,8 @@ The bars only fall as other models are certified, and the loop in `update()` re-
 
 With K levels, a model is certified at its d-th bar only after its evidence reaches K times that bar; this is the price of the stronger, per-model statement, and it is why model scope is about as powerful as online Bonferroni in the experiments. `adjust_max` is the smooth adjuster κ y^{1−κ} of Dawid et al. (2011), also an e-value for the running maximum.
 
+**Several bookmakers and matchdays on the board.** With odds from several bookmakers, model j's evidence is e_j(t) = min_b e_{j,b}(t), the minimum of its per-book e-processes, and its running maximum is max_{s≤t} min_b e_{j,b}(s). Under H_j some book b* is calibrated, so e_j(t) ≤ e_{j,b*}(t) at every t, a test martingale in the scope's filtration (5d). In board scope, X_j = e_j(τ_j) ≤ e_{j,b*}(τ_j), whose mean is at most 1 by Fact B. In model scope, max_{s≤t} e_j(s) ≤ max_{s≤t} e_{j,b*}(s) and F_j is nondecreasing, so X_j = F_j(sup e_j) ≤ F_j(sup e_{j,b*}) and the bound E[X_j] ≤ 1 above applies to the right side. With `batch=`, each e_{j,b} is the batch e-process of 5c, a test martingale over batches whatever the dependence inside a batch, and the board updates only when a batch is complete, so the certification times are stopping times of the batch filtration; both arguments go through with "event" read as "batch". A model's forecasts for a batch must be fixed before any result of that batch is known, as in 5c.
+
 ## 7. The ledger (`PrecommitLedger`)
 
 Everything above needs p_t to be fixed before y_t. The ledger publishes c_t = SHA-256(event id, p_t, nonce_t) before the event and reveals (p_t, nonce_t) after it.

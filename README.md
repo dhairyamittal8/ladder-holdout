@@ -2,7 +2,7 @@
 
 **A referee for "my model beats the market" claims that cannot be fooled by peeking, by trying many models, by choosing how to strip the bookmaker's margin, or by quietly deleting the losses.**
 
-Version 0.4 adds an anytime-valid, tamper-evident proof-of-edge system on top of the original Ladder holdout oracle (still here, described in the second half). Everything is numpy-only, free, and tested (206 tests, CI on Python 3.10 and 3.12). Every validity claim is proved in [THEORY.md](THEORY.md).
+Version 0.4 adds an anytime-valid, tamper-evident proof-of-edge system on top of the original Ladder holdout oracle (still here, described in the second half). Everything is numpy-only, free, and tested (211 tests, CI on Python 3.10 and 3.12). Every validity claim is proved in [THEORY.md](THEORY.md).
 
 ## In plain English
 
@@ -22,13 +22,31 @@ This project closes all four doors at once:
 - **An alarm for an edge that starts late.** A change detector notices a model that only starts beating the market partway through, with at most a 5% chance of a false alarm over the whole run, and estimates when the edge began.
 - **Four separate questions, four separate answers.** Does the model know something the market doesn't (information)? Could you make money at the real odds, margin included (profit)? Is it more accurate on average (accuracy)? Is it honest about its own confidence (calibration)? These disagree all the time, and the disagreement is where people lose money. Given closing odds there is a fifth that needs no results at all: does the price move the model's way before kick-off? And a sixth for anyone acting on it: at which odds does following the model pay, and where does it cost?
 
+### At a glance: the usual way against this referee
+
+Every row is a world with **no real edge**, simulated so the truth is known; the numbers are the share of records where the method still declares one (promised: at most 5%). Sections below give the setup and the power each referee keeps.
+
+| Trap | Usual method | It says "edge" | This referee | It says "edge" |
+|---|---|---:|---|---:|
+| Checking every 20 matches and stopping at the first p < 0.05 | Diebold-Mariano | 24.8% | e-process, checked after every match | 0.0% |
+| A better margin removal passed off as information | Diebold-Mariano vs proportional de-vig | 42.4% | margin-robust null (a family of de-vig methods) | 0.0% |
+| The bookmaker's bias changes at 3 season starts | constant margin removal | 17.0% | switching null, at season starts | 0.0% |
+| Best of 200 backtested ideas | Diebold-Mariano on the winner | 32.2% | commit the winner, e-process on fresh matches | 0.0% |
+| 150 models on one board | each tested at e ≥ 20 | 80.6% | e-LOND leaderboard | 6.0% (0.4% of certified) |
+| 22 slices of one record | t-test per slice | 29% | edge map (weighted e-BH) | 0% |
+| A rolling window to catch a late edge | last two seasons, e ≥ 20 | 15.2% | Shiryaev-Roberts detector | 2.2% |
+| Results on a matchday move together (ρ = 0.6), home-biased model | per-match test | 39.1% | settled by matchday | 2.8% |
+| Copying the sharpest bookmaker's price | test against the soft book | 100% | must beat every bookmaker | 0.0% |
+
+The leaderboard row controls the expected share of false certifications (0.4% against a 5% target); the chance of any false win over 150 models is shown beside it.
+
 It does not find edges and it is not betting advice. Its job is to tell you cheaply, before you risk money, whether an edge is real.
 
 ## Try it
 
 ```bash
 pip install -e ".[dev]"
-pytest -q                                          # 206 tests
+pytest -q                                          # 211 tests
 python examples/tour.py                            # the v0.4 API in one page: referee, leaderboard, edge map, detector, books, closing line, every price
 python examples/proof_of_edge.py                   # lock forecasts and odds, settle, certify, then try 5 ways to cheat
 ladder-holdout verify examples/out/certificate.json --require-anchors
@@ -228,7 +246,18 @@ The tests above multiply one factor per match, which is only valid if each resul
 | too confident, per match | 3.1% | 3.8% | 6.2% | 9.7% |
 | too confident, by matchday | 0.9% | 1.1% | 1.4% | 1.4% |
 
-(2,000 records per cell, bound 5%, standard error about 0.5 points.) Settling a matchday at a time (`BatchMarketEProcess`, and `batches=` in the referee, the profit test, the calibration test and the edge map) holds the bound at every ρ, because each match's betting term has mean zero under the null whatever the others do (THEORY.md 5c). It costs almost nothing: with a real edge it detected 96.8% of the time against 97.9% per match at ρ = 0, with the same median of about 760 matches, and 96.2% against 97.1% at ρ = 0.3. Add a `batch` column (the matchday, or the kick-off date) to the CSV and `referee`, `report` and `edgemap` use it and say so.
+(2,000 records per cell, bound 5%, standard error about 0.5 points.) Settling a matchday at a time (`BatchMarketEProcess`, and `batches=` in the referee, the profit test, the calibration test and the edge map) holds the bound at every ρ, because each match's betting term has mean zero under the null whatever the others do (THEORY.md 5c). It costs almost nothing: with a real edge it detected 96.8% of the time against 97.9% per match at ρ = 0, with the same median of about 760 matches, and 96.2% against 97.1% at ρ = 0.3. Add a `batch` column (the matchday, or the kick-off date) to the CSV and `referee`, `report`, `edgemap` and `leaderboard` use it and say so.
+
+The leaderboard has the same weak spot and the same fix (`Leaderboard.event(..., batch=)`). `python experiments/leaderboard_matchdays.py 400 4`: three models with no edge (home bias, longshot push, overconfidence) share a board on 1,520 matches; runs with any false certification:
+
+| Board | ρ = 0 | ρ = 0.3 | ρ = 0.6 | a real edge certified (ρ = 0 / 0.6) |
+|---|---:|---:|---:|---:|
+| board null, per match | 0.0% | 8.2% | **20.0%** | 83.0% / 79.0% |
+| board null, by matchday | 0.0% | 0.2% | 0.5% | 75.5% / 71.8% |
+| each model's own null, per match | 0.0% | 5.8% | 14.0% | 71.8% / 70.0% |
+| each model's own null, by matchday | 0.0% | 0.2% | 0.2% | 66.2% / 62.3% |
+
+Settling by matchday costs 5 to 8 points of power and removes the false wins.
 
 ### 3f. Beating one bookmaker is not beating the market
 
@@ -243,7 +272,7 @@ A model that reads the sharpest bookmaker's price "knows something" a softer boo
 | a blend of the two books | 100% | 0.2% |
 | the truth, both books noisy (a real edge) | 100% | 96.2% |
 
-Against the soft book alone, every copy "wins". Against every book none does more than 1% of the time, while a model that really knows more than both books is still caught 96% of the time.
+Against the soft book alone, every copy "wins". Against every book none does more than 1% of the time, while a model that really knows more than both books is still caught 96% of the time. The leaderboard takes the same `odds_<book>_<k>` columns (or `odds={book: ...}` in Python) and names each model's hardest bookmaker.
 
 ### 3g. Closing line value, with a guarantee
 

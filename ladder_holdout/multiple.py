@@ -55,7 +55,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from .eprocess import MarketEProcess, NullFamily, _check_probs, devig
+from .eprocess import BatchMarketEProcess, MarketEProcess, NullFamily, _check_probs, devig
 
 
 def e_bh(e, alpha: float = 0.05, weights=None) -> np.ndarray:
@@ -183,6 +183,52 @@ class OnlineEFDR:
         return sorted(new)
 
 
+class _ModelEvidence:
+    """One model's evidence on the board: the minimum over bookmakers of its per-book e-processes.
+
+    With one market it is that market's MarketEProcess (or BatchMarketEProcess when the board settles by batch). With
+    several, the minimum is at most the e-process of the calibrated bookmaker (a test martingale under the null), so
+    its running maximum is at most that one's, and both scopes of the board stay valid."""
+
+    def __init__(self, make):
+        self._make = make  # make(batched) -> a new e-process for one bookmaker
+        self.procs: dict = {}
+        self.t = 0
+        self.log_e = 0.0
+        self.max_log_e = 0.0
+
+    def _proc(self, book, batched: bool):
+        if book not in self.procs:
+            self.procs[book] = self._make(batched)
+        return self.procs[book]
+
+    def advance(self, p, y, refs: dict, period=None) -> None:
+        for b, (q_null, q_ref) in refs.items():
+            self._proc(b, False)._advance(p, y, q_null, q_ref, period)
+        self._settle(1)
+
+    def advance_batch(self, p, y, markets: dict, kind: str) -> None:
+        """Several events settled together (one factor per bookmaker, valid under any dependence inside the batch)."""
+        for b, m in markets.items():
+            self._proc(b, True).run(p, y, np.zeros(len(y)), **{kind: m})
+        self._settle(len(y))
+
+    def _settle(self, n: int) -> None:
+        self.t += n
+        self.log_e = min(pr.log_e for pr in self.procs.values())
+        self.max_log_e = max(self.max_log_e, self.log_e)
+
+    @property
+    def e_value(self) -> float:
+        return math.exp(min(self.log_e, 700.0))
+
+    @property
+    def hardest_book(self):
+        if not self.procs:
+            return None
+        return min(self.procs, key=lambda b: self.procs[b].log_e)
+
+
 @dataclass
 class Leaderboard:
     """An always-open certification board for many models against one market.
@@ -192,6 +238,11 @@ class Leaderboard:
     has its own MarketEProcess with the board's null family; the board certifies with OnlineEFDR, so the expected
     share of certified models whose null is true stays below alpha, whatever the number of submissions and however
     they depend on each other. See the module docstring for the two scopes of null.
+
+    Matchdays: pass batch=<label> with every event (the matchday, or the kick-off date) and the board settles a batch
+    at a time with BatchMarketEProcess, so results that move together inside a batch cannot fake an edge. A batch is
+    settled when the first event of the next batch arrives, or by flush(). All forecasts of a batch must be fixed
+    before any of its results is known.
     """
 
     alpha: float = 0.05
@@ -206,45 +257,109 @@ class Leaderboard:
             raise ValueError("scope must be 'model' or 'board'")
         self.fdr = OnlineEFDR(self.alpha, self.gamma)
         self.names: list[str] = []
-        self.procs: list[MarketEProcess] = []
+        self.procs: list[_ModelEvidence] = []
         self.submitted_at: list[int] = []
         self.certified_at: list[int | None] = []
         self.t = 0
+        self._books: list[str] | None = None
+        self._mode: str | None = None  # "event" or "batch", fixed by the first event
+        self._pending: list = []
+        self._pending_label = None
+        self._done_labels: set = set()
+
+    def _make(self, batched: bool):
+        if batched:
+            return BatchMarketEProcess(alpha=self.alpha, null=self.null)
+        return MarketEProcess(alpha=self.alpha, null=self.null, max_changes=self.max_changes)
 
     def submit(self, name: str) -> int:
         if name in self.names:
             raise ValueError(f"model {name!r} already submitted")
         self.fdr.add()
         self.names.append(name)
-        self.procs.append(MarketEProcess(alpha=self.alpha, null=self.null, max_changes=self.max_changes))
-        self.submitted_at.append(self.t)
+        self.procs.append(_ModelEvidence(self._make))
+        self.submitted_at.append(self.t + len(self._pending))
         self.certified_at.append(None)
         return len(self.names) - 1
 
-    def event(self, y: int, forecasts: dict, odds=None, market_probs=None, period=None) -> list[str]:
+    def event(self, y: int, forecasts: dict, odds=None, market_probs=None, period=None, batch=None) -> list[str]:
         """One settled event. forecasts: name -> probabilities fixed before the outcome. Give the market as decimal
-        odds (the null family applies) or as fair probabilities (point null). Returns the names certified now."""
+        odds (the null family applies) or as fair probabilities (point null). Returns the names certified now.
+
+        odds may also be a dict {bookmaker: odds}, with the same bookmakers at every event. A model then has to beat
+        every one of them: its evidence is the minimum over the bookmakers of its e-processes, which is valid under
+        "at least one of these bookmakers is calibrated" (see referee).
+
+        batch: see the class docstring. Give it with every event or with none."""
         unknown = set(forecasts) - set(self.names)
         if unknown:
             raise ValueError(f"forecasts from models that were never submitted: {sorted(unknown)}")
         if (odds is None) == (market_probs is None):
             raise ValueError("give exactly one of odds or market_probs")
-        idx = {n: i for i, n in enumerate(self.names)}
-        if odds is not None:  # the same null members and market reference for every model: compute them once
-            q_null, q_ref = self.null.probs(odds), devig(odds, "multiplicative")
+        if (batch is None and self._mode == "batch") or (batch is not None and self._mode == "event"):
+            raise ValueError("give batch= with every event or with none")
+        if batch is not None and self.max_changes:
+            raise ValueError("a board settled by batch does not take max_changes")
+        if batch is not None and batch != self._pending_label and batch in self._done_labels:
+            raise ValueError(f"batch {batch!r} came back after another one: each batch's events must be consecutive")
+        if isinstance(odds, dict):
+            if not odds:
+                raise ValueError("odds dict is empty")
+            books = list(odds)
+            markets, kind = {b: np.asarray(o, dtype=float) for b, o in odds.items()}, "odds"
         else:
-            q_ref = _check_probs(market_probs)
-            q_null = q_ref[None, :]
+            books = [""]
+            markets = {"": np.asarray(odds if odds is not None else market_probs, dtype=float)}
+            kind = "odds" if odds is not None else "market_probs"
+        if self._books is not None and books != self._books:
+            raise ValueError(f"every event needs the same bookmakers, in the same order: {self._books}")
+        if kind == "market_probs":
+            _check_probs(markets[""])
+        k = len(next(iter(markets.values())))
+        if any(m.shape != (k,) for m in markets.values()):
+            raise ValueError("every bookmaker needs the same number of outcomes")
         y = int(y)
-        if not 0 <= y < len(q_ref):
+        if not 0 <= y < k:
             raise ValueError("outcome index out of range")
         checked = {name: _check_probs(p) for name, p in forecasts.items()}  # check all before scoring any
         for name, p in checked.items():
-            if p.shape != q_ref.shape:
+            if p.shape != (k,):
                 raise ValueError(f"forecast from {name!r} has a different number of outcomes from the market")
+        self._books = books
+        idx = {n: i for i, n in enumerate(self.names)}
+        if batch is not None:
+            self._mode = "batch"
+            new = self.flush() if self._pending and batch != self._pending_label else []
+            self._pending_label = batch
+            self._pending.append((y, {idx[n]: p for n, p in checked.items()}, markets, kind))
+            return new
+        self._mode = "event"
+        if kind == "odds":  # the same null members and market reference for every model: compute them once
+            refs = {b: (self.null.probs(o), devig(o, "multiplicative")) for b, o in markets.items()}
+        else:
+            refs = {"": (markets[""][None, :], markets[""])}
         for name, p in checked.items():
-            self.procs[idx[name]]._advance(p, y, q_null, q_ref, period)
+            self.procs[idx[name]].advance(p, y, refs, period)
         self.t += 1
+        return self._certify()
+
+    def flush(self) -> list[str]:
+        """Settle the open batch now (for example after the last matchday). Returns the names certified now."""
+        if not self._pending:
+            return []
+        rows, kind = self._pending, self._pending[0][3]
+        for j in sorted({j for _, fc, _, _ in rows for j in fc}):
+            mine = [r for r in rows if j in r[1]]
+            p = np.array([r[1][j] for r in mine])
+            ys = np.array([r[0] for r in mine])
+            markets = {b: np.array([r[2][b] for r in mine]) for b in self._books}
+            self.procs[j].advance_batch(p, ys, markets, kind)
+        self.t += len(rows)
+        self._done_labels.add(self._pending_label)
+        self._pending = []
+        return self._certify()
+
+    def _certify(self) -> list[str]:
         new = self.fdr.update(self.evidence())
         for j in new:
             self.certified_at[j] = self.t
@@ -271,5 +386,6 @@ class Leaderboard:
                 "bar_now": self.fdr.bar(j),
                 "certified": self.fdr.rejected[j],
                 "certified_at": self.certified_at[j],
+                **({"hardest_book": pr.hardest_book} if self._books and len(self._books) > 1 else {}),
             })
         return sorted(rows, key=lambda r: (not r["certified"], -r["e_value"]))

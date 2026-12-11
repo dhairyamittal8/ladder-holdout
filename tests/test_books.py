@@ -94,3 +94,52 @@ def test_report_from_python_with_several_books_and_no_source_file():
     y = np.array([rng.choice(3, p=x) for x in q])
     page = html_report(p, y, odds={"a": 1 / (q * 1.05), "b": 1 / (q * 1.06)})
     assert "SHA-256" in page and "for each of 2 bookmakers" in page
+
+
+def test_leaderboard_certifies_against_every_book():
+    """On the board too, copying the sharp book is certified against the soft book alone, never against both."""
+    from ladder_holdout.eprocess import NullFamily
+    from ladder_holdout.multiple import Leaderboard
+
+    truth, y, sharp, soft = _world(n=900, seed=5)
+    copy = 1.0 / sharp
+    copy /= copy.sum(axis=1, keepdims=True)
+    boards = {}
+    for kind in ("soft", "both"):
+        b = Leaderboard(null=NullFamily.power())
+        b.submit("copy")
+        b.submit("truth")
+        for i in range(len(y)):
+            mkt = soft[i] if kind == "soft" else {"sharp": sharp[i], "soft": soft[i]}
+            b.event(int(y[i]), {"copy": copy[i], "truth": truth[i]}, odds=mkt)
+        boards[kind] = {r["model"]: r for r in b.table()}
+    assert boards["soft"]["copy"]["certified"]
+    assert not boards["both"]["copy"]["certified"]
+    assert boards["both"]["copy"]["hardest_book"] == "sharp"
+    assert boards["soft"]["truth"]["certified"]
+    assert boards["both"]["truth"]["max_e"] <= boards["soft"]["truth"]["max_e"] + 1e-9
+    assert "hardest_book" not in boards["soft"]["copy"]
+    single = referee(copy, y, odds={"sharp": sharp, "soft": soft}, paths=True)["paths"]["information"]
+    assert boards["both"]["copy"]["max_e"] == pytest.approx(np.exp(np.max(np.concatenate([[0.0], single]))))
+    with pytest.raises(ValueError, match="same bookmakers"):
+        b.event(0, {"copy": copy[0]}, odds={"sharp": sharp[0]})
+
+
+def test_cli_leaderboard_with_several_books(tmp_path, capsys):
+    from ladder_holdout.cli import main
+
+    truth, y, sharp, soft = _world(n=600, seed=6)
+    copy = 1.0 / sharp
+    copy /= copy.sum(axis=1, keepdims=True)
+    head = ["outcome"] + [f"m.{m}.{k}" for m in ("copy", "truth") for k in "hda"]
+    head += [f"odds_{b}_{k}" for b in ("pin", "soft") for k in "hda"]
+    lines = [",".join(head)]
+    for i in range(len(y)):
+        lines.append(f"{y[i]}," + ",".join(f"{v:.6f}" for v in [*copy[i], *truth[i], *sharp[i], *soft[i]]))
+    path = tmp_path / "lb.csv"
+    path.write_text("\n".join(lines) + "\n")
+    assert main(["leaderboard", str(path), "--null", "power"]) == 0
+    out = capsys.readouterr().out
+    assert "2 bookmakers" in out
+    copy_line = next(line for line in out.splitlines() if line.strip().startswith("copy"))
+    assert "CERTIFIED" not in copy_line

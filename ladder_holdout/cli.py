@@ -144,12 +144,18 @@ def run_leaderboard(path: str, null: str = "robust", alpha: float = 0.05, max_ch
     sfx = next(iter(models.values()))
     if any(v != sfx for v in models.values()):
         raise SystemExit("every model needs the same outcome columns, in the same order")
+    books = [c[len("odds_"):-len(sfx[0]) - 1] for c in cols
+             if c.startswith("odds_") and c.endswith("_" + sfx[0]) and c != f"odds_{sfx[0]}"]
+    books = [b for b in books if b and all(f"odds_{b}_{k}" in cols for k in sfx)]
     if all(f"odds_{k}" in cols for k in sfx):
         mk, kw = "odds_", "odds"
     elif all(f"market_{k}" in cols for k in sfx):
         mk, kw = "market_", "market_probs"
+    elif books:
+        mk, kw = None, "odds"
     else:
-        raise SystemExit(f"need odds_<k> or market_<k> columns for the suffixes {sfx}")
+        raise SystemExit(f"need odds_<k> or market_<k> columns for the suffixes {sfx}"
+                         " (or odds_<bookmaker>_<k> for one or more bookmakers)")
     fam = {"point": NullFamily.point, "power": NullFamily.power, "shin": NullFamily.shin, "robust": NullFamily.robust}[null]()
     board = Leaderboard(alpha=alpha, null=fam, max_changes=max_changes, scope=scope,
                         gamma=uniform_gamma(max_models) if max_models else None)
@@ -166,10 +172,17 @@ def run_leaderboard(path: str, null: str = "robust", alpha: float = 0.05, max_ch
                 raise SystemExit(f"row {i + 1}: model {name} has some but not all of its cells")
         if not fc:
             continue
-        mkt = [float(r[mk + k]) for k in sfx]
-        new = board.event(int(r["outcome"]), fc, period=r.get("period"), **{kw: mkt})
+        if mk is None:
+            mkt = {b: [float(r[f"odds_{b}_{k}"]) for k in sfx] for b in books}
+        else:
+            mkt = [float(r[mk + k]) for k in sfx]
+        new = board.event(int(r["outcome"]), fc, period=r.get("period"), batch=r.get("batch"), **{kw: mkt})
         log += [{"model": m, "event": i + 1} for m in new]
+    if "batch" in cols:
+        log += [{"model": m, "event": len(rows)} for m in board.flush()]
     return {"events": len(rows), "models": len(board.names), "alpha": alpha, "scope": scope, "certified_log": log,
+            **({"books": books} if mk is None else {}),
+            **({"batches": len(board._done_labels)} if "batch" in cols else {}),
             "table": board.table(),
             "gamma": f"equal shares 1/{max_models}" if max_models else "default (number of models not fixed)"}
 
@@ -457,13 +470,18 @@ def _main(argv=None) -> int:
         return 0
     if a.cmd == "leaderboard":
         r = run_leaderboard(a.csv, a.null, a.alpha, a.max_changes, a.max_models, a.scope)
-        print(f"{r['events']} events, {r['models']} models, FDR level {a.alpha}, null scope {a.scope} ({r['gamma']}). "
-              "Research output only, not advice.")
+        print(f"{r['events']} events, {r['models']} models, FDR level {a.alpha}, null scope {a.scope} ({r['gamma']})"
+              + (f"; each model has to beat all {len(r['books'])} bookmakers ({', '.join(r['books'])})"
+                 if "books" in r else "")
+              + (f"; settled by matchday ({r['batches']} batches in the `batch` column), so results that move"
+                 " together on a matchday cannot fake an edge" if "batches" in r else "")
+              + ". Research output only, not advice.")
         what = "adjusted max e" if a.scope == "model" else "e"
         for row in r["table"]:
             mark = f"CERTIFIED at event {row['certified_at']}" if row["certified"] else f"needs {row['bar_now']:.3g}"
+            hard = f"  hardest book {row['hardest_book']}" if "hardest_book" in row else ""
             print(f"  {row['model']:<20} scored {row['events_scored']:>6}  max e {row['max_e']:>10.3g}  "
-                  f"{what} {row['evidence']:>9.3g}  {mark}")
+                  f"{what} {row['evidence']:>9.3g}  {mark}{hard}")
         if a.json:
             json.dump(r, open(a.json, "w"), indent=1, default=float)
             print(f"full result written to {a.json}")

@@ -166,3 +166,58 @@ def test_leaderboard_bad_forecast_leaves_board_unchanged():
     with pytest.raises(ValueError):
         lb.event(0, {"a": [0.5, 0.3, 0.2], "b": [0.5, 0.5]}, market_probs=[0.4, 0.3, 0.3])
     assert lb.t == 0 and all(pr.t == 0 for pr in lb.procs)
+
+
+def test_leaderboard_settles_by_matchday():
+    """With batch= the board scores each model with BatchMarketEProcess, one factor per matchday."""
+    from ladder_holdout.eprocess import BatchMarketEProcess
+
+    lg = simulate_league(20, 2, seed=11)
+    odds, _ = market_odds(lg.true_probs, noise_sd=0.3, seed=12)
+    y = draw_outcomes(lg.true_probs, seed=13)
+    q = (1 / odds) / (1 / odds).sum(axis=1, keepdims=True)
+    sharp = noisy_forecast(lg.true_probs, 0.03, seed=14)
+    rounds = lg.round_index
+    board = Leaderboard(null=NullFamily.point(), scope="board")
+    board.submit("sharp")
+    new = []
+    for i in range(len(y)):
+        if i == 95:
+            board.submit("late")  # joins halfway through matchday 10: scored on its events only
+        fc = {"sharp": sharp[i]} | ({"late": q[i]} if i >= 95 else {})
+        new += board.event(int(y[i]), fc, market_probs=q[i], batch=int(rounds[i]))
+        assert board.t <= i + 1
+    new += board.flush()
+    assert board.flush() == [] and board.t == len(y)
+    ref = BatchMarketEProcess(null=NullFamily.point())
+    ref.run(sharp, y, rounds, market_probs=q)
+    tab = {r["model"]: r for r in board.table()}
+    assert math.log(tab["sharp"]["max_e"]) == pytest.approx(ref.max_log_e)
+    assert tab["late"]["events_scored"] == len(y) - 95 and tab["late"]["max_e"] == pytest.approx(1.0)
+    assert "sharp" in new
+    with pytest.raises(ValueError, match="every event or with none"):
+        board.event(0, {"sharp": sharp[0]}, market_probs=q[0])
+    with pytest.raises(ValueError, match="came back"):
+        board.event(0, {"sharp": sharp[0]}, market_probs=q[0], batch=int(rounds[0]))
+    with pytest.raises(ValueError, match="max_changes"):
+        Leaderboard(max_changes=1).event(0, {}, market_probs=q[0], batch=1)
+    per_event = Leaderboard(null=NullFamily.point())
+    per_event.event(0, {}, market_probs=q[0])
+    with pytest.raises(ValueError, match="every event or with none"):
+        per_event.event(0, {}, market_probs=q[0], batch=1)
+
+
+def test_cli_leaderboard_reads_batch_column(tmp_path, capsys):
+    from ladder_holdout.cli import main
+
+    lg = simulate_league(20, 2, seed=15)
+    odds, _ = market_odds(lg.true_probs, noise_sd=0.3, seed=16)
+    y = draw_outcomes(lg.true_probs, seed=17)
+    sharp = noisy_forecast(lg.true_probs, 0.03, seed=18)
+    lines = ["batch,outcome,m.sharp.h,m.sharp.d,m.sharp.a,odds_h,odds_d,odds_a"]
+    for i in range(len(y)):
+        lines.append(f"{lg.round_index[i]},{y[i]}," + ",".join(f"{v:.6f}" for v in [*sharp[i], *odds[i]]))
+    path = tmp_path / "lb.csv"
+    path.write_text("\n".join(lines) + "\n")
+    assert main(["leaderboard", str(path), "--null", "power"]) == 0
+    assert "settled by matchday" in capsys.readouterr().out
