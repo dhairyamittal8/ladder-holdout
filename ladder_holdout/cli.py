@@ -405,6 +405,7 @@ def _main(argv=None) -> int:
     pl.add_argument("--horizon", type=int, help="events to plan for (default: the rows, cycled if larger)")
     pl.add_argument("--null", choices=["point", "power", "shin", "robust"], default="robust")
     pl.add_argument("--max-changes", type=int, default=0)
+    pl.add_argument("--per-match", action="store_true", help="plan for the per-match hull null")
     pl.add_argument("--alpha", type=float, default=0.05)
     pl.add_argument("--strengths", default="1,0.5,0", help="how right the model is assumed to be, comma separated")
     pl.add_argument("--sims", type=int, default=200)
@@ -419,8 +420,10 @@ def _main(argv=None) -> int:
         if isinstance(market.get("odds"), dict):
             market["odds"] = next(iter(market["odds"].values()))  # plan against the first bookmaker
         r = plan(p, alpha=a.alpha, null=a.null, max_changes=a.max_changes, horizon=a.horizon, sims=a.sims,
+                 per_match=a.per_match,
                  strengths=[float(x) for x in a.strengths.split(",")], **market)
-        print(f"plan for {r['horizon']} events ({r['events_given']} given), bar e = {1 / a.alpha:g}, null {r['null']},"
+        print(f"plan for {r['horizon']} events ({r['events_given']} given), bar e = {1 / a.alpha:g}, null {r['null']}"
+              + (" (free to change on every match)" if r["per_match"] else "") + ","
               f" {r['sims']} simulated records per row. Planning only: it assumes the stated truth.")
 
         def when(d):

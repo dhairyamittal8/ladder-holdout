@@ -60,13 +60,16 @@ def _quantile(times: list, q: float, horizon: int) -> int | None:
 
 
 def plan(model, odds=None, market_probs=None, *, alpha: float = 0.05, null: str = "robust", max_changes: int = 0,
-         horizon: int | None = None, strengths=(1.0, 0.5, 0.0), sims: int = 200, seed: int = 0) -> dict:
+         horizon: int | None = None, strengths=(1.0, 0.5, 0.0), sims: int = 200, seed: int = 0,
+         per_match: bool = False) -> dict:
     """Simulate the referee on the model's own events. See the module docstring.
 
     model         (n, K) the model's probabilities for a representative set of events
     odds          (n, K) decimal odds, or market_probs (n, K) fair market probabilities (then no profit test)
     horizon       events to plan for (default n); the n events are cycled in order to reach it
     strengths     how right the model is assumed to be, 1 = exactly right, 0 = no edge
+    per_match     plan for the per-match hull null (HullEProcess) instead; its bets do not depend on the outcomes,
+                  so they are solved once and every simulation reuses them
     """
     p = np.asarray(model, dtype=float)
     if p.ndim != 2 or len(p) < 2:
@@ -100,6 +103,17 @@ def plan(model, odds=None, market_probs=None, *, alpha: float = 0.05, null: str 
     lambdas, scales = np.linspace(0.1, 1.0, 10), (0.25, 0.5, 1.0)
     kelly = _kelly_growth_table(p, q, o, lambdas, scales) if o is not None else None
     rng = np.random.default_rng(seed)
+    hull_log = None
+    if per_match and o is not None:
+        if max_changes:
+            raise ValueError("per_match already allows a change on every match; leave max_changes at 0")
+        from .numeraire import numeraire
+        hull_lams = np.linspace(0.0, 1.0, 11)
+        Q = np.maximum(fam.probs(o), 1e-12)
+        hull_log = np.zeros((len(hull_lams), horizon, k))  # log E_t(k) for each belief, the same in every simulation
+        for j, lam in enumerate(hull_lams[1:], start=1):
+            r = np.maximum(lam * p + (1 - lam) * q, 1e-12)
+            hull_log[j] = np.log(numeraire(r / r.sum(axis=1, keepdims=True), Q))
     rows = []
     for s in strengths:
         s = float(s)
@@ -110,13 +124,19 @@ def plan(model, odds=None, market_probs=None, *, alpha: float = 0.05, null: str 
         lam = np.linspace(0.0, 1.0, 41)
         r = lam[:, None, None] * p[None] + (1 - lam[:, None, None]) * q[None]
         growth = float((truth[None] * np.log(r / q[None])).sum(axis=2).mean(axis=1).max())
+        if hull_log is not None:  # against the hull: the best belief's growth with the numeraire bets
+            growth = float((truth[None] * hull_log).sum(axis=2).mean(axis=1).max())
         info_t, prof_t = [], []
         cum = truth.cumsum(axis=1)
         for _ in range(sims):
             u = rng.random(horizon)
             y = np.minimum((u[:, None] > cum).sum(axis=1), k - 1)
-            ep = MarketEProcess(alpha=alpha, null=fam, max_changes=max_changes if o is not None else 0)
-            path = ep.run(p, y, odds=o) if o is not None else ep.run(p, y, market_probs=q)
+            if hull_log is not None:
+                cum_l = np.cumsum(hull_log[:, np.arange(horizon), y], axis=1)
+                path = np.logaddexp.reduce(cum_l, axis=0) - math.log(len(cum_l))
+            else:
+                ep = MarketEProcess(alpha=alpha, null=fam, max_changes=max_changes if o is not None else 0)
+                path = ep.run(p, y, odds=o) if o is not None else ep.run(p, y, market_probs=q)
             info_t.append(_first_crossing(np.asarray(path), bar))
             if kelly is not None:
                 logw = np.cumsum(kelly[np.arange(horizon), :, y], axis=0)
@@ -133,5 +153,6 @@ def plan(model, odds=None, market_probs=None, *, alpha: float = 0.05, null: str 
                              "p80_events": _quantile(prof_t, 0.8, horizon)}
         rows.append(row)
     return {"events_given": n0, "horizon": horizon, "alpha": alpha, "null": null if o is not None else "point",
-            "max_changes": max_changes if o is not None else 0, "sims": sims, "rows": rows,
+            "max_changes": max_changes if o is not None else 0, "per_match": bool(hull_log is not None),
+            "sims": sims, "rows": rows,
             "note": "assumes the stated truth; planning only, the referee's guarantees do not depend on it"}

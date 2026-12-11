@@ -253,3 +253,16 @@ def test_leaderboard_per_match():
         assert table["truth"]["certified"] and not table["book"]["certified"]
     with pytest.raises(ValueError, match="per_match"):
         Leaderboard(per_match=True, max_changes=2)
+
+
+def test_plan_per_match():
+    from ladder_holdout.plan import plan
+    true, y, mk = _world(n=400)
+    odds = 1 / (mk * 1.05)
+    r = plan(true, odds=odds, null="power", per_match=True, sims=30, horizon=1200)
+    assert r["per_match"]
+    rows = {row["strength"]: row for row in r["rows"]}
+    assert rows[1.0]["information"]["chance_of_yes"] > 0.8
+    assert rows[0.0]["information"]["chance_of_yes"] <= 0.1
+    plain = plan(true, odds=odds, null="power", sims=30, horizon=1200)
+    assert rows[1.0]["growth_per_event"] <= {x["strength"]: x for x in plain["rows"]}[1.0]["growth_per_event"] + 1e-9
