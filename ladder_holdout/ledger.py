@@ -174,19 +174,27 @@ class Verification:
     def text(self) -> str:
         r = self.recomputed
         head = "VALID" if self.ok else "INVALID"
+        cs = r.get("gain_cs_log_loss")
+        cs_txt = f"[{cs[0]:+.4f}, {cs[1]:+.4f}]" if cs else "n/a"
         lines = [f"{head} certificate: {r.get('events', 0)} settled events, e-value {r.get('e_value', float('nan')):.4g}, "
-                 f"anytime p {r.get('anytime_p', float('nan')):.3g}, log-loss gain 95% CS {r.get('gain_cs_log_loss')}"]
+                 f"anytime p {r.get('anytime_p', float('nan')):.3g}, log-loss gain anytime CS {cs_txt}"]
         lines += [f"  problem: {p}" for p in self.problems]
         return "\n".join(lines)
 
 
-def verify_certificate(cert: dict, grace: timedelta = timedelta(days=3)) -> Verification:
+def verify_certificate(cert: dict, grace: timedelta = timedelta(days=3), require_anchors: bool = False) -> Verification:
     """Recompute a proof-of-edge certificate from its entries alone.
 
     Checks: hash chain; a single genesis; one commit per event, made before the event starts; every settlement
     matches its commitment's digest; every event that started more than `grace` before issue is settled (no
     silently dropped losers). The e-value and interval are recomputed with settlements in canonical order
     (event start time, then event id), so the producer cannot reorder events to inflate the running maximum.
+
+    Timestamps written by the producer are claims. A commitment counts as *anchored* when a later anchor entry
+    names a head published (at its stated place and time) before the event started; whoever checks the anchors at
+    their stated places can then trust the commitment's timing without trusting the producer.
+    `recomputed["anchors"]` lists what to check and `recomputed["anchored_commits"]` counts the anchored commitments.
+    With require_anchors=True every settled commitment must be anchored.
     """
     problems: list[str] = []
     entries = cert.get("entries", [])
@@ -205,6 +213,7 @@ def verify_certificate(cert: dict, grace: timedelta = timedelta(days=3)) -> Veri
     null = NullFamily(g["null"]["method"], tuple(g["null"]["params"]))
     commits: dict[str, dict] = {}
     settles: dict[str, dict] = {}
+    anchors: list[dict] = []
     for e in entries[1:]:
         kind, eid = e.get("kind"), e.get("event_id")
         if kind == "commit":
@@ -224,8 +233,10 @@ def verify_certificate(cert: dict, grace: timedelta = timedelta(days=3)) -> Veri
             if forecast_digest(eid, e["probs"], e["nonce"]) != commits[eid]["digest"]:
                 problems.append(f"event {eid}: revealed forecast does not match commitment")
             settles[eid] = e
-        elif kind in ("anchor",):
-            pass
+        elif kind == "anchor":
+            if e.get("anchored_head") != e.get("prev"):
+                problems.append(f"anchor at entry {e.get('i')}: anchored head is not the chain head at that point")
+            anchors.append(e)
         else:
             problems.append(f"unknown entry kind {kind!r}")
     issued = _ts(cert.get("issued_at", _now()))
@@ -249,4 +260,13 @@ def verify_certificate(cert: dict, grace: timedelta = timedelta(days=3)) -> Veri
     lo, hi = cs.interval
     rec["gain_cs_log_loss"] = [lo * m, hi * m]
     rec["pending"] = len(commits) - len(settles)
+
+    def anchored(c: dict) -> bool:
+        return any(a["i"] > c["i"] and _ts(a["at"]) <= _ts(c["starts_at"]) for a in anchors)
+
+    unanchored = [eid for eid in settles if not anchored(commits[eid])]
+    rec["anchored_commits"] = len(settles) - len(unanchored)
+    rec["anchors"] = [{"head": a["anchored_head"], "where": a["where"], "at": a["at"]} for a in anchors]
+    if require_anchors and unanchored:
+        problems.append(f"{len(unanchored)} settled commitment(s) not anchored before their event started, e.g. {unanchored[:3]}")
     return Verification(not problems, problems, rec)

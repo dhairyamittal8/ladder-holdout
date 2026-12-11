@@ -403,7 +403,7 @@ class BettingCS:
     alpha: float = 0.05
     lo: float = -1.0
     hi: float = 1.0
-    grid: int = 2000
+    grid: int = 10000
     c: float = 0.5
 
     def __post_init__(self) -> None:
@@ -433,10 +433,14 @@ class BettingCS:
         self._lkp += np.log1p(lp * (z - self._m))
         self._lkm += np.log1p(-lm * (z - self._m))
         logk = np.logaddexp(self._lkp, self._lkm) + math.log(0.5)
-        inside = logk < self._thr
-        if inside.any():
-            self._l = max(self._l, float(self._m[inside].min()))
-            self._u = min(self._u, float(self._m[inside].max()))
+        inside = np.flatnonzero(logk < self._thr)
+        if inside.size:
+            # the set of means not yet rejected is an interval; widen to the neighbouring grid points so the
+            # reported interval contains the exact one (grid rounding must never make the interval too narrow)
+            i0, i1 = int(inside[0]), int(inside[-1])
+            l = float(self._m[i0 - 1]) if i0 > 0 else 0.0
+            u = float(self._m[i1 + 1]) if i1 < self.grid - 1 else 1.0
+            self._l, self._u = max(self._l, l), min(self._u, u)
         # update the plug-in mean and variance *after* the bet
         self._sum += z
         self._mu = (0.5 + self._sum) / (t + 1)

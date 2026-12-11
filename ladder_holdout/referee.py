@@ -1,0 +1,121 @@
+"""One call, three questions: the full referee for a forecaster against a market.
+
+A forecaster "beating the market" can mean three different things, and they need three different tests:
+
+1. information   Do the model's probabilities carry information the market price does not?
+                 Anytime-valid e-process against a composite, margin-robust null (MarketEProcess).
+2. profit        Could a bettor turn that information into money at the real odds, margin included?
+                 Kelly-wealth e-process (KellyWealthEProcess); its null is "no betting strategy grows wealth".
+3. accuracy      Is the model's average loss lower than the de-vigged market's?
+                 Log-loss gain with an anytime-valid confidence sequence, plus Diebold-Mariano (HAC) for reference.
+
+Plus the reliability picture for both sides (CORP decomposition: miscalibration, discrimination, uncertainty).
+The answers can disagree, and the disagreement is the point: a model can carry information (1) that is too small
+to beat the margin (2), or have lower average loss (3) only because the market is noisy on a few matches.
+"""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+
+from .calibration import corp_decomposition, one_vs_rest
+from .eprocess import BettingCS, KellyWealthEProcess, MarketEProcess, NullFamily, devig
+from .inference import diebold_mariano
+from .ledger import scaled_gain
+
+
+def _log_loss(p: np.ndarray, y: np.ndarray, clip: float) -> np.ndarray:
+    return -np.log(np.clip(p[np.arange(len(y)), y], clip, 1.0))
+
+
+def referee(model, outcomes, odds=None, market_probs=None, alpha: float = 0.05, clip_p: float = 0.01,
+            null: str = "power") -> dict:
+    """Run the three-question referee on (n, K) model probabilities, outcomes in 0..K-1 and the market.
+
+    Rows must be in time order and the model's row t must have been fixed before outcome t was known.
+    `odds` are decimal odds (margin included); `market_probs` are already-fair probabilities (an exchange mid,
+    a prediction-market price). With market_probs the profit question is skipped (there is no margin to beat).
+    `null` picks the de-vig family the information test must beat: "point" (proportional only), "power", "shin".
+    """
+    p = np.asarray(model, dtype=float)
+    y = np.asarray(outcomes, dtype=int)
+    if p.ndim != 2 or len(p) != len(y):
+        raise ValueError("model must be (n, K) and outcomes length n")
+    if (odds is None) == (market_probs is None):
+        raise ValueError("give exactly one of odds or market_probs")
+    p = p / p.sum(axis=1, keepdims=True)
+    if odds is not None:
+        o = np.asarray(odds, dtype=float)
+        q = devig(o, "multiplicative")
+        fam = {"point": NullFamily.point(), "power": NullFamily.power(), "shin": NullFamily.shin()}[null]
+    else:
+        o = None
+        q = np.asarray(market_probs, dtype=float)
+        q = q / q.sum(axis=1, keepdims=True)
+        fam = NullFamily.point()
+    n, k = p.shape
+
+    out: dict = {"events": n, "outcomes_per_event": k, "alpha": alpha}
+
+    ep = MarketEProcess(alpha=alpha, null=fam)
+    if o is not None:
+        ep.run(p, y, odds=o)
+    else:
+        ep.run(p, y, market_probs=q)
+    out["information"] = ep.summary()
+
+    if o is not None:
+        kw = KellyWealthEProcess(alpha=alpha)
+        kw.run(p, y, o)
+        out["profit"] = kw.summary()
+    else:
+        out["profit"] = None
+
+    cs = BettingCS(alpha=alpha)
+    for t in range(n):
+        cs.update(scaled_gain(p[t], q[t], int(y[t]), clip_p))
+    m = -math.log(clip_p)
+    lo, hi = cs.interval
+    ll_model, ll_market = _log_loss(p, y, clip_p), _log_loss(q, y, clip_p)
+    dm = diebold_mariano(ll_model, ll_market)
+    out["accuracy"] = {
+        "mean_log_loss_model": float(ll_model.mean()),
+        "mean_log_loss_market": float(ll_market.mean()),
+        "gain_log_loss": float((ll_market - ll_model).mean()),
+        "gain_cs_log_loss": [lo * m, hi * m],
+        "dm_stat": dm.stat,
+        "dm_p_two_sided": dm.p_two_sided,
+        "dm_note": "fixed-sample test: valid only if n was fixed in advance and looked at once",
+    }
+
+    def corp(probs):
+        parts = [corp_decomposition(xi, yi, "brier") for xi, yi in one_vs_rest(probs, y)]
+        return {"score": sum(d.score for d in parts), "miscalibration": sum(d.mcb for d in parts),
+                "discrimination": sum(d.dsc for d in parts), "uncertainty": sum(d.unc for d in parts)}
+
+    out["reliability_brier"] = {"model": corp(p), "market": corp(q)}
+    out["verdict"] = _verdict(out)
+    return out
+
+
+def _verdict(r: dict) -> str:
+    a = r["alpha"]
+    info, prof, acc = r["information"], r["profit"], r["accuracy"]
+    lines = []
+    lines.append(("information: YES" if info["rejected_at_alpha"] else "information: not shown")
+                 + f" (anytime p {info['anytime_p']:.3g}, max e {math.exp(min(info['max_log_e'], 700)):.3g},"
+                   f" model weight {info['lambda_posterior_mean']:.2f}, null {info['null_method']})")
+    if prof is not None:
+        lines.append(("profit: YES" if prof["rejected_at_alpha"] else "profit: not shown")
+                     + f" (anytime p {prof['anytime_p']:.3g} at the real odds, margin included)")
+    lo, hi = acc["gain_cs_log_loss"]
+    if lo > 0:
+        word = "accuracy: model better"
+    elif hi < 0:
+        word = "accuracy: market better"
+    else:
+        word = "accuracy: undecided"
+    lines.append(f"{word} (log-loss gain {acc['gain_log_loss']:+.5f}, {100 * (1 - a):.0f}% anytime CS [{lo:+.4f}, {hi:+.4f}])")
+    return "\n".join(lines)

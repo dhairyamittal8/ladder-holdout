@@ -134,3 +134,19 @@ def test_anchor_entries_are_allowed():
     led.note_anchor("git commit abc123 on GitHub", at=iso(T0 + timedelta(days=1)))
     assert led.entries[-1]["anchored_head"] == h
     assert verify_certificate(led.certificate(issued_at=iso(T0 + timedelta(days=2)))).ok
+
+
+def test_anchors_make_commit_times_checkable():
+    led = PrecommitLedger(null=NullFamily.point())
+    led.commit("a", [0.6, 0.4], starts_at=iso(T0 + timedelta(hours=2)), committed_at=iso(T0))
+    led.note_anchor("pushed git commit", at=iso(T0 + timedelta(hours=1)))  # published before "a" starts
+    led.commit("b", [0.6, 0.4], starts_at=iso(T0 + timedelta(hours=3)), committed_at=iso(T0 + timedelta(hours=2, minutes=30)))
+    led.settle("a", 0, market_probs=[0.5, 0.5])
+    led.settle("b", 0, market_probs=[0.5, 0.5])
+    cert = led.certificate(issued_at=iso(T0 + timedelta(days=1)))
+    v = verify_certificate(cert)
+    assert v.ok and v.recomputed["anchored_commits"] == 1 and len(v.recomputed["anchors"]) == 1
+    strict = verify_certificate(cert, require_anchors=True)
+    assert not strict.ok and any("not anchored" in p for p in strict.problems)
+    led.note_anchor("late anchor", at=iso(T0 + timedelta(hours=5)))  # after "b" started: does not help "b"
+    assert not verify_certificate(led.certificate(issued_at=iso(T0 + timedelta(days=1))), require_anchors=True).ok
