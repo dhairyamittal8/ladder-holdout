@@ -28,12 +28,18 @@ Also checked:
   H  the calibration e-process: outcomes drawn from the model's own probabilities (football-like, very sharp, very
      flat, and an adaptive model that leans on the results so far); rejection rate over the whole record, and its
      power when the model is really over- or underconfident
+  I  the per-match hull null (HullEProcess): at every match the bookmaker's truth is a member of the power+Shin
+     family or a mixture of members, chosen afresh. Two adversaries: one draws random mixture weights for every
+     match; the other is the worst case, which sees the bettor's wealth and bets for every belief and picks, at
+     every match, the member that maximises the bettor's expected wealth after the match (the best response, since
+     that expectation is linear in the mixture weights). Models as above but "truth" (the adversary is the truth),
+     the learner included.
   F  tamper fuzzing: random single edits to a certificate, by a naive forger (no rehash) and by a careful forger who
      rebuilds every hash, including anchors; the careful forger is checked twice, from the file alone and against the
      heads that were really published
 
 Writes results/validity_audit.json. Usage: python experiments/validity_audit.py [reps] [workers]
-(python experiments/validity_audit.py guard, or calibration, reruns only G, or only H, and merges it in)
+(python experiments/validity_audit.py guard, calibration or hull reruns only G, H or I and merges it in)
 """
 
 from __future__ import annotations
@@ -286,6 +292,68 @@ def calibration_audit(reps: int = 1000, n: int = 1500) -> dict:
     return res
 
 
+def _hull_rep(seed: int) -> dict:
+    from ladder_holdout.numeraire import numeraire
+
+    rng = np.random.default_rng(seed)
+    lg = simulate_league(20, SEASONS, seed=seed)
+    odds, _ = market_odds(lg.true_probs, noise_sd=0.12, margin=0.05, longshot_theta=1.1, seed=seed + 1)
+    n, thr = len(odds), math.log(1 / ALPHA)
+    q_prop = devig(odds, "multiplicative")
+    Q = np.maximum(NullFamily.robust().probs(odds), 1e-12)  # (G, n, 3)
+    lams = np.linspace(0.0, 1.0, 11)[1:]  # lam = 0 bets nothing; it keeps weight 1/11 in the mixture
+    Qt = Q.transpose(1, 0, 2)
+    out = {}
+    fixed = {"copy": q_prop, "noise": noisy_forecast(q_prop, 0.15, seed=seed + 2), "longshot": power_tilt(q_prop, 0.7),
+             "confident": power_tilt(q_prop, 1.5)}
+
+    def tables(p):  # (lams, n, 3) the bets 1 + lam (E - 1) as HullEProcess makes them; they ignore the outcomes
+        return 1.0 + lams[:, None, None] * (numeraire(p, Q)[None] - 1.0)
+
+    for adversary in ("mixture", "worst"):
+        for name in [*fixed, "learner"]:
+            logw = np.zeros(len(lams))
+            best = 0.0
+            if name != "learner":
+                E_all = tables(fixed[name])
+            a, b, c = 1.0, 0.0, 0.0  # the online learner of world A, refit after every result
+            for t in range(n):
+                if name == "learner":
+                    z = a * np.log(q_prop[t]) + np.array([0.0, b, 0.0]) + np.array([c, 0.0, 0.0])
+                    p = np.exp(z - z.max())
+                    p /= p.sum()
+                    E = 1.0 + lams[:, None] * (numeraire(p[None], Q[:, t:t + 1])[0][None] - 1.0)
+                else:
+                    E = E_all[:, t]
+                if adversary == "worst":
+                    v = np.exp(logw - logw.max()) @ E  # expected wealth after the match, up to a constant, is Q[g] . v
+                    pi = Qt[t, int(np.argmax(Q[:, t] @ v))]
+                else:
+                    pi = rng.dirichlet(np.full(Q.shape[0], 0.3)) @ Q[:, t]
+                y = int(min((rng.random() > np.cumsum(pi)).sum(), 2))
+                logw += np.log(E[:, y])
+                best = max(best, float(np.logaddexp.reduce(np.r_[0.0, logw]) - math.log(len(lams) + 1)))
+                if name == "learner":
+                    g = p.copy()
+                    g[y] -= 1.0
+                    a -= 0.05 * float(g @ np.log(q_prop[t]))
+                    b -= 0.05 * float(g[1])
+                    c -= 0.05 * float(g[0])
+            out[f"{adversary}/{name}"] = best >= thr
+    return out
+
+
+def hull_audit(reps: int = 400) -> dict:
+    """I: false alarms of the per-match hull null against a random per-match mixture and a worst-case adversary."""
+    with Pool(WORKERS) as pool:
+        rows = pool.map(_hull_rep, range(90_000, 90_000 + reps))
+    rates = {k: float(np.mean([r[k] for r in rows])) for k in rows[0]}
+    table = {adv: {m: rates[f"{adv}/{m}"] for m in [*MODELS[:4], "learner"]} for adv in ("mixture", "worst")}
+    return {"reps": reps, "matches": 20 * 19 * SEASONS, "null": "robust (power + Shin), per match",
+            "rejection_rates": table, "max_rejection_rate": max(rates.values()),
+            "binomial_se_at_alpha": math.sqrt(ALPHA * (1 - ALPHA) / reps)}
+
+
 def _rehash(cert: dict) -> dict:
     head = "0" * 64
     for k, e in enumerate(cert["entries"]):
@@ -396,7 +464,7 @@ def main() -> None:
            "world_A_confirmation": {"reps": 5 * REPS, "rates": confirm,
                                     "binomial_se_at_alpha": math.sqrt(ALPHA * (1 - ALPHA) / (5 * REPS))},
            "confidence_sequences": cs, "asymptotic_guard": asymptotic_guard(),
-           "calibration": calibration_audit(), "tamper_fuzz": fuzz, "seconds": round(time.time() - t0, 1)}
+           "calibration": calibration_audit(), "hull": hull_audit(), "tamper_fuzz": fuzz, "seconds": round(time.time() - t0, 1)}
     OUT.write_text(json.dumps(res, indent=1))
     print(json.dumps({"rejection_rates": table, "max": res["max_rejection_rate"], "confirm_A": confirm, "cs": cs}, indent=1))
     for mode, rows_ in fuzz.items():
@@ -405,9 +473,9 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    if len(sys.argv) > 1 and sys.argv[1] in ("guard", "calibration"):
+    if len(sys.argv) > 1 and sys.argv[1] in ("guard", "calibration", "hull"):
         key, fn = {"guard": ("asymptotic_guard", asymptotic_guard),
-                   "calibration": ("calibration", calibration_audit)}[sys.argv[1]]
+                   "calibration": ("calibration", calibration_audit), "hull": ("hull", hull_audit)}[sys.argv[1]]
         res = json.loads(OUT.read_text())
         res[key] = fn()
         OUT.write_text(json.dumps(res, indent=1))

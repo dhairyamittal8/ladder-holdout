@@ -398,5 +398,28 @@
   "reps": 1000,
   "binomial_se_at_alpha": 0.006892024376045111,
   "max_null_rejection_rate": 0.044
+ },
+ "hull": {
+  "reps": 400,
+  "matches": 1520,
+  "null": "robust (power + Shin), per match",
+  "rejection_rates": {
+   "mixture": {
+    "copy": 0.0,
+    "noise": 0.0,
+    "longshot": 0.0,
+    "confident": 0.0,
+    "learner": 0.0025
+   },
+   "worst": {
+    "copy": 0.0,
+    "noise": 0.015,
+    "longshot": 0.0075,
+    "confident": 0.0125,
+    "learner": 0.015
+   }
+  },
+  "max_rejection_rate": 0.015,
+  "binomial_se_at_alpha": 0.010897247358851683
  }
 }
