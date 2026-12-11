@@ -57,4 +57,16 @@ d.run(late, y, odds=odds)
 s = d.summary()
 print(f"   alarm at match {s['alarm_at']}, edge estimated to start near match {s['onset_estimate']} (true: 1900)")
 print(f"   guarantee: {s['guarantee']}")
+print("5. Several bookmakers: copying a sharper bookmaker beats the soft one, not the market")
+sharp_book, _ = market_odds(truth, noise_sd=0.03, margin=0.02, longshot_theta=1.0, seed=25)
+copy = 1 / sharp_book
+copy /= copy.sum(axis=1, keepdims=True)
+one = referee(copy, y, odds=odds)["information"]
+both = referee(copy, y, odds={"sharp": sharp_book, "soft": odds})["information"]
+print(f"   against the soft book alone: anytime p {one['anytime_p']:.2g}; against both books: anytime p {both['anytime_p']:.2g}")
+
+print("6. Closing line: does the price move the sharp model's way before kick-off? (no results needed)")
+close_fair = noisy_forecast(truth, 0.06, seed=26)  # the close knows more than the open
+cl = referee(sharp, y, market_probs=fair, closing=close_fair)["closing_line"]
+print(f"   anytime p {cl['anytime_p']:.2g}; {100 * cl['share_moving_towards_model']:.0f}% of prices moved its way")
 assert np.isfinite(info["e_value"])
