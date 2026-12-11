@@ -58,8 +58,12 @@ import numpy as np
 from .eprocess import MarketEProcess, NullFamily, _check_probs, devig
 
 
-def e_bh(e, alpha: float = 0.05) -> np.ndarray:
-    """Batch e-BH. e: e-values (one per hypothesis, any dependence). Returns a boolean mask of certified hypotheses."""
+def e_bh(e, alpha: float = 0.05, weights=None) -> np.ndarray:
+    """Batch e-BH. e: e-values (one per hypothesis, any dependence). Returns a boolean mask of certified hypotheses.
+
+    weights (optional, non-negative, rescaled to sum to the number of hypotheses) run weighted e-BH on w_j e_j,
+    which keeps FDR <= alpha * (sum of null weights) / m <= alpha and lets you put more of the budget where you
+    expect signal, decided before looking (Wang and Ramdas 2022)."""
     e = np.asarray(e, dtype=float)
     if e.ndim != 1 or len(e) == 0:
         raise ValueError("need a non-empty 1-d array of e-values")
@@ -68,6 +72,11 @@ def e_bh(e, alpha: float = 0.05) -> np.ndarray:
     if not 0 < alpha < 1:
         raise ValueError("alpha must be in (0, 1)")
     m = len(e)
+    if weights is not None:
+        w = np.asarray(weights, dtype=float)
+        if w.shape != e.shape or np.any(w < 0) or w.sum() <= 0:
+            raise ValueError("weights must be non-negative, one per e-value, not all zero")
+        e = e * w * (m / w.sum())
     order = np.argsort(-e, kind="stable")
     k = np.arange(1, m + 1)
     ok = e[order] >= m / (alpha * k)

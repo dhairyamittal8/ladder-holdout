@@ -1,0 +1,123 @@
+# Why the guarantees hold
+
+This file proves every validity claim the code makes, one statement at a time, so that a reader can check them without trusting the tests. Notation: events t = 1, 2, ... arrive in order; F_t is everything known after event t (outcomes, odds, forecasts); before event t the model publishes p_t and the market quotes odds o_t, both F_{t-1}-measurable ("predictable"); y_t is the outcome. Probabilities are vectors over the K outcomes.
+
+A **test martingale** for a null H is a process M_t ≥ 0 with M_0 = 1 and E[M_t | F_{t-1}] ≤ M_{t-1} under every distribution in H (strictly, a test supermartingale; every statement below needs only the inequality). An **e-value** is a random variable X ≥ 0 with E[X] ≤ 1 under H.
+
+Two standard facts carry almost everything.
+
+**Fact A (Ville, 1939).** If M is a test martingale, P(sup_t M_t ≥ 1/α) ≤ α. So rejecting the first time M_t ≥ 1/α is a level-α test that may be checked after every event and stopped at any time, and 1 / max_{s≤t} M_s is a p-value valid at every stopping time.
+
+**Fact B (optional stopping).** If M is a test martingale in a filtration G and τ is a G-stopping time (possibly infinite), then M_τ (with M_∞ := lim inf M_t) is an e-value. Proof: Fatou's lemma on M_{τ ∧ t}.
+
+---
+
+## 1. The market e-process (`MarketEProcess`, point null)
+
+**Claim.** Under H_q: "given F_{t-1}, y_t has distribution q_t for every t", the process
+E_t = Σ_λ w_λ Π_{s≤t} r_s^λ(y_s) / q_s(y_s), with r_s^λ = λ p_s + (1 − λ) q̃_s, is a test martingale, for any predictable q̃_s (the bettor's market part) and any fixed prior w on the λ grid.
+
+**Proof.** For one λ, the factor r_t^λ(y_t)/q_t(y_t) is nonnegative and E[r_t^λ(y_t)/q_t(y_t) | F_{t-1}] = Σ_k q_t(k) r_t^λ(k)/q_t(k) = Σ_k r_t^λ(k) = 1, because p_t and q̃_t are predictable probability vectors (if q_t(k) = 0 the outcome k has probability 0 and does not enter). A product of such factors is a martingale with mean 1, and a convex combination of martingales with mean 1 is one too. ∎
+
+Nothing is assumed about how p_t is produced: the model may be retrained, swapped or switched off between events. Skipping an event is the same as setting λ-independent factor 1 for it, which keeps the property. What would break it is a forecast that depends on y_t, which is what the ledger (section 7) rules out.
+
+The `reference="plugin"` option sets q̃_t to the null member that fitted best up to t − 1. That member is F_{t-1}-measurable, so the claim covers it.
+
+## 2. Margin-robust composite null (universal inference)
+
+With decimal odds the fair probabilities are not observed. A null family {q_θ : θ ∈ Θ} (power de-vig, Shin, or their union) lists the candidate ways to remove the margin. H_Θ: "for some θ ∈ Θ, y_t ~ q_{θ,t} given F_{t-1} for all t".
+
+**Claim.** U_t = N_t / sup_θ L_t(θ), with N_t = Σ_λ w_λ Π_{s≤t} r_s^λ(y_s) and L_t(θ) = Π_{s≤t} q_{θ,s}(y_s), satisfies U_t ≤ M_t^{θ*}, where θ* is the true member and M^{θ*} is the test martingale of section 1 with q = q_{θ*}. Hence Fact A applies to U, and U at any stopping time is an e-value.
+
+**Proof.** The denominator is at least L_t(θ*), so U_t ≤ N_t / L_t(θ*) = M_t^{θ*}. The numerator does not depend on θ, which is what makes the bound go through (Wasserman, Ramdas and Balakrishnan, 2020). Flooring a member's probability at 1e-300, as the code does to avoid log 0, only increases the denominator, so it keeps the bound. ∎
+
+## 3. A bookmaker whose margin removal drifts (`max_changes = C`)
+
+H_C: "there is a sequence θ*_1, θ*_2, ... in Θ that changes value at most C times (and, if period labels are given, only at an event whose period differs from the previous event's), such that y_t ~ q_{θ*_t, t}". The labels must be fixed in advance (a calendar), so the set of allowed paths does not depend on outcomes.
+
+**Claim.** U_t = N_t / max_{π ∈ P_C} Π_{s≤t} q_{π_s, s}(y_s), where P_C is the set of allowed member paths, is at most the test martingale for the true path, so the conclusions of section 2 hold.
+
+**Proof.** Same argument: the true path is in P_C, so the maximum is at least its likelihood. The recursion in `_step_den` computes the maximum exactly: V_t[c, g] is the best log-likelihood among allowed paths with c changes that sit at member g at time t; staying gives V_{t-1}[c, g], switching gives max_h V_{t-1}[c − 1, h] (it also allows "switching" to the same member, which is a path with fewer real changes and therefore already allowed). Where switching is not allowed, only the first term is used. ∎
+
+The cost is O(C · |Θ|) per event. The price of the robustness is that the denominator grows with the number of paths: it is at most the likelihood of the true path times the number of paths, which bounds how much evidence is lost: there are at most |Θ| (|Θ| n)^C allowed paths after n events, so at most log |Θ| + C log(|Θ| n) nats.
+
+## 4. Profit at the real odds (`KellyWealthEProcess`)
+
+H_profit: "for every t and every outcome k, o_t(k) · P(y_t = k | F_{t-1}) ≤ 1" (no bet has positive expected value at the quoted odds, margin included).
+
+**Claim.** The wealth of a bettor who stakes a predictable fraction vector f_t ≥ 0 with Σ_k f_t(k) ≤ 1 and is paid at o_t is a test supermartingale, and so is any average of such bettors.
+
+**Proof.** Wealth multiplies by 1 − Σ_k f_t(k) + f_t(y_t) o_t(y_t). Its conditional mean is 1 − Σ_k f_t(k) + Σ_k f_t(k) o_t(k) P(y_t = k | F_{t-1}) ≤ 1 − Σ_k f_t(k) + Σ_k f_t(k) = 1. ∎
+
+The code's bettors use exact multi-outcome Kelly fractions for beliefs λ p_t + (1 − λ) q̃_t, scaled by a fixed factor, so f_t is predictable and the claim applies.
+
+## 5. Accuracy: is the model's log loss lower than every de-vig member's?
+
+For each member θ the per-event log-loss gain is d_t(θ) = log p_t(y_t) − log q_{θ,t}(y_t), clipped to a known bounded range for the exact interval. A confidence sequence (CS) for its running mean is valid at all times simultaneously (betting CS of Waudby-Smith and Ramdas, 2024; asymptotic CS of Waudby-Smith et al., 2024).
+
+**Claim (intersection-union).** Reporting "the model beats every member" when every member's CS lies above 0 is wrong with probability at most α, with no correction for the number of members.
+
+**Proof.** The claim is false only if some member θ0 has mean gain ≤ 0. It is then reported only if θ0's CS excludes its own true mean, which has probability at most α. ∎
+
+## 6. Many models at once: false discovery rate
+
+A board receives models j = 1, 2, ... over time, each with its own null H_j and evidence. R is the number of certified models and V the number of certified true nulls; FDR = E[V / max(R, 1)].
+
+### 6a. e-BH (batch)
+
+**Claim (Wang and Ramdas, 2022).** With e-values e_1..e_m and weights w_j ≥ 0 summing to m, certifying the k largest values of w_j e_j, where k is the largest count with the k-th largest ≥ m / (α k), gives FDR ≤ α Σ_{j null} w_j / m ≤ α, under any dependence.
+
+**Proof.** If j is certified then w_j e_j ≥ m / (α R), so 1{j certified} / R ≤ α w_j e_j / m. Summing over nulls and taking expectations, FDR ≤ α Σ_{null} w_j E[e_j] / m. ∎
+
+`edgemap.py` uses this with half of the weight on the "all events" segment.
+
+### 6b. Asynchronous e-LOND (the live board, `OnlineEFDR`)
+
+Model j gets a share γ_j ≥ 0 of the budget with Σ_j γ_j ≤ 1, fixed when it is submitted (it may depend only on its submission number). At any moment its bar is b_j(D) = 1 / (α γ_j (D + 1)), where D is the number of *other* models certified so far. A model is certified the first time its evidence reaches its current bar, and certifications are never withdrawn.
+
+**Claim.** If for every null j there is a random variable X_j ≥ 0 with E[X_j] ≤ 1 such that "j certified" implies X_j ≥ b_j(D_j), where D_j is the number of other certifications at the time j is certified, then FDR ≤ α Σ_{null} γ_j ≤ α, under any dependence between models.
+
+**Proof.** At the time j is certified, D_j ≤ R − 1, because certifications are permanent. So 1{j certified} / R ≤ 1{j certified} / (D_j + 1) = α γ_j b_j(D_j) 1{j certified} ≤ α γ_j X_j. Summing over the nulls and taking expectations gives the claim. ∎
+
+The bars only fall as other models are certified, and the loop in `update()` re-checks until nothing changes, so the order in which models are examined within one round does not matter for the claim.
+
+`default_gamma` follows the LORD++ shape γ_j ∝ log(max(j, 2)) / (j e^{√log j}). That series converges very slowly: terms up to j = 10^8 add to about 8.10 and the tail beyond to about 4.54 (bounded by an integral), so the constant 0.0790 keeps the total below 1. `uniform_gamma(m)` gives 1/m to each of the first m models.
+
+**Which X_j?** This is where the two scopes differ.
+
+- *Board scope.* H_j: "the market is calibrated given everything on the board" (the filtration G of the whole board). Model j's e-process is a G-test martingale, and its certification time τ_j is a G-stopping time, because the board decides from G. Take X_j = e_j(τ_j) (or its final value if j is never certified). By Fact B, E[X_j] ≤ 1, and certification means X_j ≥ b_j(D_j) by construction.
+- *Model scope.* H_j: "model j adds nothing to its own market", so e_j is a test martingale only in model j's own filtration. The board's stopping time depends on other models and need not be a stopping time there, so Fact B is not available. Instead the board compares an adjusted running maximum F_j(max_{s≤t} e_j(s)) with the bar, using the step adjuster F_j(y) = Σ_{d<K} b_j(d) 1{y ≥ K b_j(d)}. Take X_j = F_j(sup_t e_j(t)). Then: (i) F_j is nondecreasing and the running maximum only grows, so certification at time τ means X_j ≥ F_j(max_{s≤τ} e_j(s)) ≥ b_j(D_j); (ii) E[X_j] = Σ_{d<K} b_j(d) P(sup e_j ≥ K b_j(d)) ≤ Σ_{d<K} b_j(d) / (K b_j(d)) = 1 by Fact A. ∎
+
+With K levels, a model is certified at its d-th bar only after its evidence reaches K times that bar; this is the price of the stronger, per-model statement, and it is why model scope is about as powerful as online Bonferroni in the experiments. `adjust_max` is the smooth adjuster κ y^{1−κ} of Dawid et al. (2011), also an e-value for the running maximum.
+
+## 7. The ledger (`PrecommitLedger`)
+
+Everything above needs p_t to be fixed before y_t. The ledger publishes c_t = SHA-256(event id, p_t, nonce_t) before the event and reveals (p_t, nonce_t) after it.
+
+**Claim.** If SHA-256 is collision resistant, a producer cannot reveal a forecast different from the one committed, except with negligible probability; and because the nonce is 128 random bits, the commitment reveals nothing useful about p_t before the event.
+
+The certificate check also recomputes the e-value in canonical order (kick-off time, then id), rejects events with no commitment or a commitment after kick-off, and rejects finished events left unsettled. These close the remaining ways to inflate the running maximum: reordering events and dropping losing events after the fact. A producer who skips an event *before* it starts is allowed; section 1 shows that skipping by a predictable rule keeps validity.
+
+## 8. Where is the edge? (`edge_map`)
+
+Segments S_1..S_m are fixed rules that look only at information available before each event (the model's lean, the size of the favourite's price, the size of the disagreement, the period). Segment i's e-process uses only the events in S_i, which is the same as multiplying by factor 1 on the others; the membership indicator is predictable, so by section 1 (or 2) each segment's process is a test martingale under H_i: "the market is calibrated on S_i". The map reads every segment at the same fixed final time T, so each value is an e-value, and weighted e-BH (6a) controls the FDR over segments under any dependence, including the heavy overlap between segments.
+
+Reading the segments at a time chosen after looking at the map would break this; the code reads them at the end of the data only.
+
+## 9. What is not claimed
+
+- The guarantees are about the null hypotheses written above, given the forecasts and odds as recorded. They say nothing about whether a certified edge will persist, or about other markets.
+- Asymptotic confidence sequences are labelled as such; their coverage holds only as the sample grows.
+- Fixed-sample tests in the batch tools (Diebold-Mariano, SPA, bootstrap) are reported for comparison and are not anytime-valid.
+- The FDR statements are in expectation; a single run can contain a false certification with small probability.
+
+## References
+
+- Dawid, de Rooij, Shafer, Shen, Vereshchagin and Vovk (2011). Insuring against loss of evidence in game-theoretic probability. Statistics and Probability Letters.
+- Ramdas, Yang, Wainwright and Jordan (2017). Online control of the false discovery rate with decaying memory. NeurIPS.
+- Ville (1939). Étude critique de la notion de collectif.
+- Wang and Ramdas (2022). False discovery rate control with e-values. JRSS B.
+- Wasserman, Ramdas and Balakrishnan (2020). Universal inference. PNAS.
+- Waudby-Smith and Ramdas (2024). Estimating means of bounded random variables by betting. JRSS B.
+- Waudby-Smith, Arnold, Wu, Wang and Ramdas (2024). Time-uniform central limit theory and asymptotic confidence sequences. Annals of Statistics.
+- Xu and Ramdas (2024). Online multiple testing with e-values. AISTATS.

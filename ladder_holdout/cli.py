@@ -9,6 +9,7 @@
     ladder-holdout ledger anchor book.json [--where "git commit 1a2b3c"]  # print the head / record where you published it
     ladder-holdout ledger status|certify book.json [--out cert.json]
     ladder-holdout leaderboard many_models.csv [--max-models 50]       # many models at once, FDR-controlled
+    ladder-holdout edgemap forecasts.csv                               # where is the edge? segments, FDR-controlled
 
 leaderboard CSV: like the referee CSV, but with one block of columns per model, named m.<model>.<k> (for example
 m.elo.h,m.elo.d,m.elo.a). Leave a model's cells empty for events before it was submitted (or that it sat out).
@@ -151,6 +152,14 @@ def run_leaderboard(path: str, null: str = "robust", alpha: float = 0.05, max_ch
             "gamma": f"equal shares 1/{max_models}" if max_models else "default (number of models not fixed)"}
 
 
+def run_edgemap(path: str, null: str = "robust", alpha: float = 0.05) -> dict:
+    from .edgemap import edge_map
+    from .eprocess import NullFamily
+    p, y, market = _load_referee(path)
+    fam = {"point": NullFamily.point, "power": NullFamily.power, "shin": NullFamily.shin, "robust": NullFamily.robust}[null]()
+    return edge_map(p, y, alpha=alpha, null=fam, **market)
+
+
 def run_verify(path: str, require_anchors: bool = False) -> tuple[bool, str]:
     from .ledger import verify_certificate
     v = verify_certificate(json.load(open(path)), require_anchors=require_anchors)
@@ -281,7 +290,25 @@ def main(argv=None) -> int:
                     help="model: each model's own null, 'adds nothing to the market' (default); board: the market is "
                          "calibrated given everything on the board (more power; meant for models on different markets)")
     lb.add_argument("--json", help="write the full result here")
+    em = sub.add_parser("edgemap", help="where is the edge? the information test per segment, with FDR control")
+    em.add_argument("csv", help="same format as for referee")
+    em.add_argument("--null", choices=["point", "power", "shin", "robust"], default="robust")
+    em.add_argument("--alpha", type=float, default=0.05)
+    em.add_argument("--json", help="write the full result here")
     a = ap.parse_args(argv)
+    if a.cmd == "edgemap":
+        r = run_edgemap(a.csv, a.null, a.alpha)
+        print(f"{r['segments']} segments, FDR level {a.alpha}, null {r['null_method']} ({r['null_size']} members). "
+              "Segments are fixed in advance from pre-match information. Research output only, not advice.")
+        for row in r["rows"]:
+            mark = "CERTIFIED" if row["certified"] else ("" if row["tested"] else "too few events")
+            gain = row.get("log_loss_gain")
+            print(f"  {row['segment']:<28} {row['events']:>6} events  e {row['e_value']:>10.3g}  "
+                  f"gain {gain if gain is not None else float('nan'):+.4f}  {mark}")
+        if a.json:
+            json.dump(r, open(a.json, "w"), indent=1, default=float)
+            print(f"full result written to {a.json}")
+        return 0
     if a.cmd == "leaderboard":
         r = run_leaderboard(a.csv, a.null, a.alpha, a.max_changes, a.max_models, a.scope)
         print(f"{r['events']} events, {r['models']} models, FDR level {a.alpha}, null scope {a.scope} ({r['gamma']}). "

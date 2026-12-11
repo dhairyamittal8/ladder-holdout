@@ -191,7 +191,58 @@ def power() -> None:
     plt.close(fig)
 
 
+def leaderboard() -> None:
+    """One seeded run of experiments/online_fdr.py: 150 models' evidence and the board's moving bar."""
+    sys.path.insert(0, str(ROOT / "experiments"))
+    import online_fdr as of
+
+    from ladder_holdout.multiple import OnlineEFDR, uniform_gamma
+
+    paths, sub, edge, rounds = of.simulate(0)  # the first seed, not a chosen one
+    lg10 = paths / math.log(10)
+    board, added, bar, cert = OnlineEFDR(of.ALPHA, uniform_gamma(of.M)), 0, [], {}
+    for t in range(rounds):
+        while added < of.M and sub[added] <= t:
+            board.add()
+            added += 1
+        if added:
+            for j in board.update(np.exp(np.minimum(paths[:added, t], 700.0))):
+                cert[j] = t
+        d = sum(board.rejected)
+        bar.append(math.log10(of.M / (of.ALPHA * (d + 1))))
+    fig, ax = plt.subplots(figsize=(7.4, 3.8))
+    x = np.arange(rounds)
+    for j in np.nonzero(~edge)[0]:
+        ax.plot(x[sub[j]:], lg10[j, sub[j]:], color="#b8b8b8", lw=0.5, alpha=0.6)
+    for j in np.nonzero(edge)[0]:
+        ax.plot(x[sub[j]:], lg10[j, sub[j]:], color=BLUE, lw=0.9)
+    for j, t in cert.items():
+        ax.plot(t, lg10[j, t], "o", color=BLUE if edge[j] else ORANGE, ms=4.5, mec="white", mew=0.8, zorder=5)
+    ax.step(x, bar, where="post", color=ORANGE, lw=1.8)
+    ax.axhline(math.log10(20), color=INK2, lw=1, ls="--")
+    ax.text(rounds * 1.01, bar[-1] + 0.15, "orange: the e-LOND bar, which\ndrops each time a model is certified",
+            color=INK, fontsize=8, va="bottom")
+    ax.text(rounds * 1.01, math.log10(20) - 0.15, "dashed: e = 20, each model\ntested on its own", color=INK2, fontsize=8,
+            va="top")
+    top = max(np.max(lg10), bar[0]) + 0.5
+    ax.text(rounds * 1.01, -1.6, "blue: 22 models with a real edge\ngrey: 128 with none\ndots: certified", color=INK,
+            fontsize=8, va="top")
+    ax.set_ylim(-3, min(top, 12))
+    ax.set_xlim(0, rounds * 1.36)
+    ax.set_xticks(range(0, rounds + 1, 100))
+    ax.spines["bottom"].set_bounds(0, rounds)
+    ax.set_xlabel("round (10 matches per league)")
+    ax.set_ylabel("evidence, log10 e-value")
+    n_true = sum(edge[j] for j in cert)
+    ax.set_title(f"A live leaderboard, one simulated run: {n_true} of 22 real edges certified, {len(cert) - n_true} false",
+                 loc="left", fontsize=10)
+    fig.tight_layout()
+    fig.savefig(FIG / "leaderboard.png", dpi=170)
+    plt.close(fig)
+
+
 if __name__ == "__main__":
+    leaderboard()
     peeking()
     evidence_paths()
     real_bet_log()

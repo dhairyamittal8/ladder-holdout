@@ -2,7 +2,7 @@
 
 **A referee for "my model beats the market" claims that cannot be fooled by peeking, by trying many models, by choosing how to strip the bookmaker's margin, or by quietly deleting the losses.**
 
-Version 0.4 adds an anytime-valid, tamper-evident proof-of-edge system on top of the original Ladder holdout oracle (still here, described in the second half). Everything is numpy-only, free, and tested (116 tests, CI on Python 3.10 and 3.12).
+Version 0.4 adds an anytime-valid, tamper-evident proof-of-edge system on top of the original Ladder holdout oracle (still here, described in the second half). Everything is numpy-only, free, and tested (121 tests, CI on Python 3.10 and 3.12). Every validity claim is proved in [THEORY.md](THEORY.md).
 
 ## In plain English
 
@@ -26,7 +26,7 @@ It does not find edges and it is not betting advice. Its job is to tell you chea
 
 ```bash
 pip install -e ".[dev]"
-pytest -q                                          # 116 tests
+pytest -q                                          # 121 tests
 python examples/proof_of_edge.py                   # lock forecasts, settle, certify, then try 4 ways to cheat
 ladder-holdout verify examples/out/certificate.json --require-anchors
 python examples/make_demo_csv.py                   # a simulated sharp model, in the CSV format below
@@ -34,6 +34,7 @@ ladder-holdout referee examples/out/demo_forecasts.csv
 ladder-holdout referee examples/out/demo_forecasts.csv --null robust --max-changes 3   # stricter null
 python examples/make_leaderboard_csv.py            # twelve models joining at different times
 ladder-holdout leaderboard examples/out/leaderboard.csv --max-models 12             # certify with FDR control
+ladder-holdout edgemap examples/out/demo_forecasts.csv                             # where is the edge? (16 segments, FDR control)
 ```
 
 Your own CSV has one row per event, in time order: `outcome` (0, 1, 2, ...), `model_<k>` for each outcome and either `odds_<k>` (decimal odds, margin included) or `market_<k>` (fair prices, for example an exchange or prediction-market mid); optionally `period` (for example the season). For example `period,outcome,model_h,model_d,model_a,odds_h,odds_d,odds_a`. The demo is 2,280 simulated matches, a model with a third of the bookmaker's noise against a 5% margin:
@@ -51,7 +52,7 @@ The model knows something the market does not, but over six seasons that has not
 information: YES (anytime p 0.0375, max e 26.7, model weight 0.84, null union with up to 3 switches)
 ```
 
-From Python: `from ladder_holdout import referee, PrecommitLedger, verify_certificate, MarketEProcess, Leaderboard, e_bh`.
+From Python: `from ladder_holdout import referee, PrecommitLedger, verify_certificate, MarketEProcess, Leaderboard, e_bh, edge_map`.
 
 **Keeping a real ledger.** The ledger lives in two files: a public chain you can publish at any time and a private secrets file holding forecasts that are not revealed yet.
 
@@ -145,9 +146,29 @@ With no edge anywhere, a third of these searches produce a "significant" winner.
 | e-LOND, each model's own null, at most 150 models | 0.1% | 1.0% | 47.5% | 186 |
 | e-BH once, after the last round (not live) | 0.1% | 0.8% | 63.3% | 278 |
 
+![One simulated run of the live board: 150 models join over time; grey ones have no edge, blue ones do; the orange e-LOND bar steps down each time a model is certified](figures/leaderboard.png)
+
+The picture is the first simulated run (seed 0, not a chosen one), with each model's own null: 6 of the 22 real edges are certified and none of the 128 without an edge. Testing each model on its own at e = 20 (the dashed line) would have passed 18 real edges in this run, and also one model with no edge.
+
 Testing every model on its own is valid one model at a time, but with 150 tries a false "win" appears in four runs out of five. e-LOND (Xu and Ramdas, 2024) gives each submission a share of the error budget and lowers every model's bar each time another model is certified; `ladder_holdout.multiple` makes it asynchronous, so a model is certified the moment its evidence clears its current bar, and the guarantee needs no independence between models.
 
 Which null a certification refers to matters, and this is easy to get wrong. With the *board* null ("the market is calibrated given everything on the board"), the current e-values can be used directly and e-LOND finds 70% of the real edges, more than Bonferroni and months sooner than waiting for a batch e-BH. That null fits models that trade different markets, as here. With *each model's own* null ("this model adds nothing to its market"), a model's evidence is a martingale only in its own information, and a rule that stops it by looking at other models' results is no longer covered by optional stopping. The board then has to use an adjusted running maximum (an e-value of the model alone), and it ends up about as powerful as online Bonferroni. Both are offered (`--scope model`, the default, or `--scope board`); the CLI takes one CSV with a block of columns per model (`m.<model>.<k>`, empty before it joins).
+
+### 3c. Where is the edge? Slicing a record without fooling yourself
+
+`experiments/edge_map.py`, 300 simulated runs per world (`results/edge_map.json`). Once a model beats the market, the next question is where: on favourites, on draws, in one season? Slicing a record into segments and testing each slice is the classic way to find an edge that is not there. `ladder-holdout edgemap` fixes its segments in advance from pre-match information only (the whole record, which outcome the model leans to, how strong the market's favourite is, how far model and market disagree, one per season: 22 segments for the 12 seasons here), runs the margin-robust e-process inside each one, and certifies segments by weighted e-BH (half of the error budget on the whole record), which controls the false discovery rate over the overlapping segments under any dependence.
+
+In the "no edge" world the bookmaker's fair price is the truth and the model is a decent but redundant forecaster. In the "local edge" world the bookmaker is sharp except on matches with a strong true favourite (about a fifth), where the model knows better. Odds carry a 5% margin and a longshot bias.
+
+| Rule (alpha = 0.05) | No edge: runs with a false segment | Local edge: whole record found | Local edge: strong-favourite segment found | Local edge: runs with a false segment |
+|---|---:|---:|---:|---:|
+| t-test per segment against the proportional de-vig, p < 0.05 | **29%** | 78% | 57% | 1.3% |
+| Each segment's e-value on its own, e ≥ 20 | 1% | 91% | 74% | 0% |
+| **Edge map (weighted e-BH)** | **0%** | 89% | 42% | 0% |
+
+The analyst's usual move, a t-test per slice, reports a false "edge" in 29% of runs where none exists: with 22 slices, some slice looks good by chance, and the false finds are spread over seasons and segments. Each segment's e-value read once at the end is already far safer (1%) in this world, but nothing guarantees that across 22 overlapping slices; the edge map guarantees it, and pays with power on the small segment (42% against 74%). Use the map to say where an edge is with a guarantee, and the per-segment e-values as leads to test on new data.
+
+On the demo record (`examples/out/demo_forecasts.csv`) only "all" is certified (e = 244). The "disagreement 0.03-0.08" segment reaches e = 53 but is not certified: with 16 slices sharing the budget, a second certified slice needs e ≥ 300 (each slice other than "all" gets 1/30 of it).
 
 ### 4. A real betting record: 5,040 bets from a free Elo model
 
@@ -204,6 +225,8 @@ Cheat 2 is caught here because the cheater kept the old anchor records. A carefu
 
 **Many models: false discovery rate with e-values** (`multiple.py`). Batch e-BH (Wang and Ramdas, 2022) certifies the k largest e-values, where k is the largest count with e_(k) ≥ m / (α k). The live board uses e-LOND (Xu and Ramdas, 2024) in an asynchronous form: hypothesis j gets a share γ_j of the budget (Σ γ_j ≤ 1) and is certified as soon as its evidence reaches 1 / (α γ_j (D + 1)), where D is the number of other models certified so far. Because certifications are never withdrawn, D is at most the final number of other certifications, so 1{certify j} / R ≤ X_j α γ_j and the FDR is at most α Σ_null γ_j E[X_j] ≤ α under any dependence, for any evidence X_j with E[X_j] ≤ 1 under its null. With the board null, X_j is model j's e-process read when it is certified (a stopping time of the shared information). With each model's own null, X_j is F(max e_j), where F is an adjuster (Dawid et al., 2011) matched to e-LOND's bars: F(y) = Σ_{d<K} b_d 1{y ≥ K b_d} with b_d = 1/(α γ_j (d+1)), which has E[F] ≤ 1 for the maximum of any test martingale and only grows, so a certification made today still holds for the final value.
 
+**Where is the edge** (`edgemap.py`). Segments are rules that use only pre-match information, so restricting the e-process to a segment keeps it a test martingale for "the market is calibrated on this segment". All segments are read at the same fixed final time, so each is an e-value, and weighted e-BH (each e-value multiplied by its weight, weights summing to the number of segments) controls the false discovery rate under any dependence, including the heavy overlap between segments.
+
 **Known-truth simulator** (`simulate.py`): double round-robin leagues with Poisson goals and mean-reverting team strengths, a bookmaker that sees the truth through noise and quotes odds with a margin and a favourite-longshot bias, and models of any chosen sharpness. Every experiment above can be checked against the exact truth.
 
 ## Real football: the full battery
@@ -212,7 +235,7 @@ Cheat 2 is caught here because the cheater kept the old anchor records. A carefu
 
 ## What is new here, and what is not
 
-The pieces are established statistics, cited above. Closely related work: Choe and Ramdas, "Comparing sequential forecasters" (arXiv 2110.00115), anytime-valid comparison of two forecasters by e-processes and confidence sequences; Henzi and Ziegel, "Valid sequential inference on probability forecast performance" (Biometrika, 2022); Arnold, Henzi and Ziegel on sequentially valid calibration tests; Shafer and Vovk's game-theoretic probability, where testing by betting starts. What this repository contributes is the combination for betting markets specifically: a composite null over margin-removal methods so the bookmaker's bias cannot be claimed as skill, extended to a bookmaker whose bias drifts (a switching null whose universal-inference denominator is computed online by a Viterbi recursion, optionally only at season starts), an accuracy comparison against every margin removal at once by an intersection-union bound, an always-open leaderboard that certifies many models with false discovery rate control under any dependence (asynchronous e-LOND over the per-model e-processes, with an adjuster matched to its bars when each model's own null is meant), a separate margin-inclusive profit test, a commit-reveal ledger whose certificate anyone can recompute offline including checks for dropped events and reordering, measured failure rates of the usual tests on a known-truth simulator, and an honest application to a real betting record. If you know of prior work that already does this combination, please open an issue and it will be cited.
+The pieces are established statistics, cited above. Closely related work: Choe and Ramdas, "Comparing sequential forecasters" (arXiv 2110.00115), anytime-valid comparison of two forecasters by e-processes and confidence sequences; Henzi and Ziegel, "Valid sequential inference on probability forecast performance" (Biometrika, 2022); Arnold, Henzi and Ziegel on sequentially valid calibration tests; Shafer and Vovk's game-theoretic probability, where testing by betting starts. What this repository contributes is the combination for betting markets specifically: a composite null over margin-removal methods so the bookmaker's bias cannot be claimed as skill, extended to a bookmaker whose bias drifts (a switching null whose universal-inference denominator is computed online by a Viterbi recursion, optionally only at season starts), an accuracy comparison against every margin removal at once by an intersection-union bound, a segment map that says where an edge lives with false discovery rate control over overlapping pre-match slices, an always-open leaderboard that certifies many models with false discovery rate control under any dependence (asynchronous e-LOND over the per-model e-processes, with an adjuster matched to its bars when each model's own null is meant), a separate margin-inclusive profit test, a commit-reveal ledger whose certificate anyone can recompute offline including checks for dropped events and reordering, measured failure rates of the usual tests on a known-truth simulator, and an honest application to a real betting record. If you know of prior work that already does this combination, please open an issue and it will be cited.
 
 ## Limits
 

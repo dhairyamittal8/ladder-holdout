@@ -18,6 +18,7 @@ from .eprocess import (
     kelly_fractions,
 )
 from .ledger import PrecommitLedger, verify_certificate
+from .edgemap import edge_map
 from .multiple import Leaderboard, OnlineEFDR, e_bh
 from .referee import referee
 
@@ -42,6 +43,7 @@ __all__ = [
     "Leaderboard",
     "OnlineEFDR",
     "e_bh",
+    "edge_map",
     "kelly_fractions",
     "PrecommitLedger",
     "verify_certificate",

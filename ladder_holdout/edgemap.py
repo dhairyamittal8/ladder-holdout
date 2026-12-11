@@ -1,0 +1,120 @@
+"""Where is the edge? The information test run on segments of the record, with false discovery rate control.
+
+A model rarely beats the market everywhere. It may know something about heavy favourites and nothing about
+close matches, or only about draws. Slicing the record and testing each slice is the classic way to fool
+yourself: with twelve slices one of them will look good by luck. edge_map runs the margin-robust e-process
+(MarketEProcess) separately on each segment and certifies segments with e-BH, so the expected share of certified
+segments where the market is in fact calibrated stays below alpha, under any dependence between segments
+(they can overlap, and the "all" row contains all of them). By default half of the error budget goes to the
+whole record ("all"), so the map never costs more than a factor 2 on the overall question (weighted e-BH).
+
+Validity needs two things:
+  * every segment is defined by information available before the match (the market's prices, the model's own
+    forecast, the calendar), never by the result. The default segments are: which outcome the model leans to
+    relative to the market, how strong the market favourite is (fixed cut points), how far the model and market
+    disagree (fixed cut points), and the period label if given;
+  * the list of segments is fixed before the results are looked at. e-BH pays for every segment on the list, not
+    for lists you tried and threw away.
+Each segment's e-value is read once, at the end of the record (a fixed time), so it is an e-value for that
+segment's null: "on matches of this kind, outcomes follow the de-vigged market".
+"""
+
+from __future__ import annotations
+
+import numpy as np
+
+from .eprocess import MarketEProcess, NullFamily, devig
+from .multiple import e_bh
+
+FAV_CUTS = (0.45, 0.60)
+GAP_CUTS = (0.03, 0.08)
+
+
+def default_segments(p, q, names=None, periods=None) -> dict:
+    """Segments built from pre-match information only. p, q: (n, K) model and de-vigged market probabilities."""
+    p, q = np.asarray(p, float), np.asarray(q, float)
+    k = p.shape[1]
+    names = list(names) if names is not None else ([("home", "draw", "away")[i] for i in range(k)] if k == 3 else
+                                                    [str(i) for i in range(k)])
+    seg = {"all": np.ones(len(p), dtype=bool)}
+    lean = np.argmax(p - q, axis=1)
+    for i in range(k):
+        seg[f"model leans {names[i]}"] = lean == i
+    fav = q.max(axis=1)
+    lo, hi = FAV_CUTS
+    seg[f"market favourite < {lo:.2f}"] = fav < lo
+    seg[f"market favourite {lo:.2f}-{hi:.2f}"] = (fav >= lo) & (fav < hi)
+    seg[f"market favourite >= {hi:.2f}"] = fav >= hi
+    gap = np.abs(p - q).max(axis=1)
+    lo, hi = GAP_CUTS
+    seg[f"disagreement < {lo:.2f}"] = gap < lo
+    seg[f"disagreement {lo:.2f}-{hi:.2f}"] = (gap >= lo) & (gap < hi)
+    seg[f"disagreement >= {hi:.2f}"] = gap >= hi
+    if periods is not None:
+        per = np.asarray(periods)
+        for label in dict.fromkeys(per.tolist()):
+            seg[f"period {label}"] = per == label
+    return seg
+
+
+def edge_map(model, outcomes, odds=None, market_probs=None, segments=None, alpha: float = 0.05,
+             null: NullFamily | None = None, periods=None, names=None, min_events: int = 30,
+             all_weight: float = 0.5) -> dict:
+    """Information test per segment, certified with weighted e-BH. Returns rows sorted by evidence, and settings.
+
+    segments: dict name -> boolean mask (length n), fixed before looking at results; default_segments() if None.
+    Segments with fewer than min_events matches are reported but not tested (their e-value is 1).
+    all_weight: share of the error budget given to the whole-record row "all" (if present); the rest is split
+    equally between the other segments. The default 0.5 keeps the overall test within a factor 2 of running it
+    alone, so slicing never hides an edge that the whole record shows.
+    """
+    if not 0 <= all_weight < 1:
+        raise ValueError("all_weight must be in [0, 1)")
+    p = np.asarray(model, dtype=float)
+    y = np.asarray(outcomes, dtype=int)
+    if (odds is None) == (market_probs is None):
+        raise ValueError("give exactly one of odds or market_probs")
+    if p.ndim != 2 or len(p) != len(y):
+        raise ValueError("model must be (n, K) and outcomes length n")
+    p = p / p.sum(axis=1, keepdims=True)
+    if odds is not None:
+        o = np.asarray(odds, dtype=float)
+        q = devig(o, "multiplicative")
+        fam = null or NullFamily.robust()
+    else:
+        o = None
+        q = np.asarray(market_probs, dtype=float)
+        q = q / q.sum(axis=1, keepdims=True)
+        fam = NullFamily.point()
+    segs = default_segments(p, q, names, periods) if segments is None else dict(segments)
+    rows = []
+    for name, mask in segs.items():
+        mask = np.asarray(mask, dtype=bool)
+        if mask.shape != y.shape:
+            raise ValueError(f"segment {name!r} needs one flag per event")
+        n_s = int(mask.sum())
+        row = {"segment": name, "events": n_s, "tested": n_s >= min_events, "e_value": 1.0}
+        if n_s:
+            idx = np.arange(len(y))[mask]
+            gain = np.log(np.clip(p[idx, y[idx]], 1e-12, 1)) - np.log(np.clip(q[idx, y[idx]], 1e-12, 1))
+            row["log_loss_gain"] = float(gain.mean())
+        if row["tested"]:
+            e = MarketEProcess(alpha=alpha, null=fam)
+            if o is not None:
+                e.run(p[mask], y[mask], odds=o[mask])
+            else:
+                e.run(p[mask], y[mask], market_probs=q[mask])
+            row["e_value"] = float(np.exp(min(e.log_e, 700.0)))
+            row["model_weight"] = e.lam_mean
+        rows.append(row)
+    names_ = [r["segment"] for r in rows]
+    w = np.ones(len(rows))
+    if "all" in names_ and len(rows) > 1 and all_weight > 0:
+        w = np.full(len(rows), (1 - all_weight) / (len(rows) - 1))
+        w[names_.index("all")] = all_weight
+    cert = e_bh(np.array([r["e_value"] for r in rows]), alpha, weights=w)
+    for r, c in zip(rows, cert):
+        r["certified"] = bool(c)
+    rows.sort(key=lambda r: (not r["certified"], -r["e_value"]))
+    return {"alpha": alpha, "segments": len(rows), "null_method": fam.method, "null_size": len(fam.params),
+            "all_weight": all_weight, "rows": rows}
