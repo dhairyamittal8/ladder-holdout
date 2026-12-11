@@ -82,3 +82,15 @@ def test_cli_reads_one_column_set_per_bookmaker(tmp_path, capsys):
     assert "for each of 2 bookmakers (pin, b365)" in (tmp_path / "r.html").read_text()
     for cmd in ("edgemap", "detect"):
         assert main([cmd, str(path)]) == 0
+
+
+def test_report_from_python_with_several_books_and_no_source_file():
+    """The page fingerprints the inputs itself when no file is given, also for odds by bookmaker."""
+    from ladder_holdout.report import html_report
+
+    rng = np.random.default_rng(3)
+    q = rng.dirichlet(np.ones(3) * 3, 200)
+    p = rng.dirichlet(np.ones(3) * 3, 200)
+    y = np.array([rng.choice(3, p=x) for x in q])
+    page = html_report(p, y, odds={"a": 1 / (q * 1.05), "b": 1 / (q * 1.06)})
+    assert "SHA-256" in page and "for each of 2 bookmakers" in page

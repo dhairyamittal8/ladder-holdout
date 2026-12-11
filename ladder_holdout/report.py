@@ -311,7 +311,9 @@ at least some of its matches beyond what luck explains, and its average points t
                             f"<td class=n>{100 * pn[:, k].mean():.1f}%</td><td class=n>{100 * (y == k).mean():.1f}%</td></tr>")
 
     fp = hashlib.sha256(source_bytes if source_bytes is not None else json.dumps(
-        {"p": p.round(10).tolist(), "y": y.tolist(), **{k: np.asarray(v).round(10).tolist() for k, v in mk.items()}}).encode()
+        {"p": p.round(10).tolist(), "y": y.tolist(),
+         **{k: ({b: np.asarray(o).round(10).tolist() for b, o in v.items()} if isinstance(v, dict)
+                else np.asarray(v).round(10).tolist()) for k, v in mk.items()}}).encode()
     ).hexdigest()
     tested = [x for x in em["rows"] if x["tested"]]
     cert_n = sum(x["certified"] for x in tested)
