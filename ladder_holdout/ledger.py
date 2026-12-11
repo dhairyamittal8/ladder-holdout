@@ -83,6 +83,7 @@ class PrecommitLedger:
     alpha: float = 0.05
     null: NullFamily = field(default_factory=NullFamily.point)
     clip_p: float = 0.01
+    max_changes: int = 0
 
     def __post_init__(self) -> None:
         self.entries: list[dict] = []
@@ -90,10 +91,10 @@ class PrecommitLedger:
         self._secret: dict[str, tuple[list, str]] = {}
         self._commits: dict[str, dict] = {}
         self._settled: set[str] = set()
-        self.ep = MarketEProcess(alpha=self.alpha, null=self.null)
+        self.ep = MarketEProcess(alpha=self.alpha, null=self.null, max_changes=self.max_changes)
         self.cs = BettingCS(alpha=self.alpha)
         self._append({"kind": "genesis", "model": self.model_name, "alpha": self.alpha, "clip_p": self.clip_p,
-                      "null": {"method": self.null.method, "params": list(self.null.params)}, "version": CERT_VERSION})
+                      "null": self.null.to_json(), "max_changes": self.max_changes, "version": CERT_VERSION})
 
     def _append(self, body: dict) -> dict:
         body = dict(body, i=len(self.entries), prev=self.head)
@@ -210,7 +211,7 @@ def verify_certificate(cert: dict, grace: timedelta = timedelta(days=3), require
     if not entries or entries[0].get("kind") != "genesis":
         return Verification(False, problems + ["missing genesis entry"], {})
     g = entries[0]
-    null = NullFamily(g["null"]["method"], tuple(g["null"]["params"]))
+    null = NullFamily.from_json(g["null"])
     commits: dict[str, dict] = {}
     settles: dict[str, dict] = {}
     anchors: list[dict] = []
@@ -243,7 +244,7 @@ def verify_certificate(cert: dict, grace: timedelta = timedelta(days=3), require
     missing = [eid for eid, c in commits.items() if eid not in settles and _ts(c["starts_at"]) + grace < issued]
     if missing:
         problems.append(f"{len(missing)} committed event(s) finished but never settled, e.g. {missing[:3]}")
-    ep = MarketEProcess(alpha=g["alpha"], null=null)
+    ep = MarketEProcess(alpha=g["alpha"], null=null, max_changes=int(g.get("max_changes", 0)))
     cs = BettingCS(alpha=g["alpha"])
     order = sorted(settles, key=lambda eid: (_ts(commits[eid]["starts_at"]), eid))
     for eid in order:

@@ -31,13 +31,15 @@ def _log_loss(p: np.ndarray, y: np.ndarray, clip: float) -> np.ndarray:
 
 
 def referee(model, outcomes, odds=None, market_probs=None, alpha: float = 0.05, clip_p: float = 0.01,
-            null: str = "power") -> dict:
+            null: str = "power", max_changes: int = 0) -> dict:
     """Run the three-question referee on (n, K) model probabilities, outcomes in 0..K-1 and the market.
 
     Rows must be in time order and the model's row t must have been fixed before outcome t was known.
     `odds` are decimal odds (margin included); `market_probs` are already-fair probabilities (an exchange mid,
     a prediction-market price). With market_probs the profit question is skipped (there is no margin to beat).
-    `null` picks the de-vig family the information test must beat: "point" (proportional only), "power", "shin".
+    `null` picks the de-vig family the information test must beat: "point" (proportional only), "power", "shin",
+    or "robust" (power and Shin together). `max_changes` lets the bookmaker's de-vig member change up to that many
+    times over the record (a drifting favourite-longshot bias); 0 means one member for the whole record.
     """
     p = np.asarray(model, dtype=float)
     y = np.asarray(outcomes, dtype=int)
@@ -49,7 +51,8 @@ def referee(model, outcomes, odds=None, market_probs=None, alpha: float = 0.05, 
     if odds is not None:
         o = np.asarray(odds, dtype=float)
         q = devig(o, "multiplicative")
-        fam = {"point": NullFamily.point(), "power": NullFamily.power(), "shin": NullFamily.shin()}[null]
+        fam = {"point": NullFamily.point(), "power": NullFamily.power(), "shin": NullFamily.shin(),
+               "robust": NullFamily.robust()}[null]
     else:
         o = None
         q = np.asarray(market_probs, dtype=float)
@@ -59,7 +62,7 @@ def referee(model, outcomes, odds=None, market_probs=None, alpha: float = 0.05, 
 
     out: dict = {"events": n, "outcomes_per_event": k, "alpha": alpha}
 
-    ep = MarketEProcess(alpha=alpha, null=fam)
+    ep = MarketEProcess(alpha=alpha, null=fam, max_changes=max_changes if o is not None else 0)
     if o is not None:
         ep.run(p, y, odds=o)
     else:

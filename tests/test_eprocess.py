@@ -178,3 +178,93 @@ def test_asymptotic_cs_time_uniform_coverage_and_tighter_than_betting():
         cs.update(v)
     b = cs.interval
     assert (a[1] - a[0]) < 0.8 * (b[1] - b[0])
+
+
+# ---------------------------------------------------------------- union nulls and drifting de-vig members
+
+
+def _odds_rows(n, seed=0, theta=None):
+    from ladder_holdout.simulate import market_odds, noisy_forecast
+
+    rng = np.random.default_rng(seed)
+    base = rng.dirichlet([4, 3, 3], n)
+    odds, fair = market_odds(base, noise_sd=0.0, margin=0.05, longshot_theta=1.1, seed=seed)
+    return odds, fair, noisy_forecast(fair, 0.3, seed=seed + 1)
+
+
+def test_drift_denominator_matches_brute_force_over_member_paths():
+    import itertools
+
+    from ladder_holdout.eprocess import MarketEProcess, NullFamily
+
+    odds, fair, model = _odds_rows(6, seed=3)
+    y = np.array([0, 2, 1, 0, 0, 2])
+    fam = NullFamily.power(0.9, 1.2, 3)
+    q = fam.probs(odds)  # (G, n, K)
+    ll = np.log(q[:, np.arange(6), y])  # (G, n)
+    for c in (0, 1, 2):
+        e = MarketEProcess(null=fam, max_changes=c)
+        path = e.run(model, y, odds=odds)
+        for t in range(1, 7):
+            best = -np.inf
+            for seq in itertools.product(range(3), repeat=t):
+                if sum(a != b for a, b in zip(seq, seq[1:])) <= c:
+                    best = max(best, sum(ll[g, s] for s, g in enumerate(seq)))
+            e2 = MarketEProcess(null=fam, max_changes=c)
+            e2.run(model[:t], y[:t], odds=odds[:t])
+            assert np.isclose(path[t - 1], e2.log_e)
+            # the denominator is exactly the best path with at most c switches
+            assert np.isclose(e2._V.max(), best)
+
+
+def test_drift_and_union_update_matches_run_and_are_bounded_by_true_member_martingale():
+    from ladder_holdout.eprocess import MarketEProcess, NullFamily, devig
+
+    n = 400
+    odds, fair, model = _odds_rows(n, seed=5)
+    rng = np.random.default_rng(9)
+    # the true member switches once: power theta 1.0 for the first half, Shin z = 0.05 for the second
+    true_q = np.concatenate([devig(odds[: n // 2], "power", 1.0), devig(odds[n // 2:], "shin", 0.05)])
+    y = (rng.random(n)[:, None] > np.cumsum(true_q, 1)).sum(1).clip(0, 2)
+    fam = NullFamily.union(NullFamily.power(0.9, 1.2, 7), NullFamily.shin(0.1, 5))
+    assert ("shin", 0.05) in fam.members()
+    a = MarketEProcess(null=fam, max_changes=2)
+    pa = a.run(model, y, odds=odds)
+    b = MarketEProcess(null=fam, max_changes=2)
+    pb = np.array([b.update(model[i], y[i], odds=odds[i]) for i in range(n)])
+    assert np.allclose(pa, pb)
+    # numerator / true-path likelihood is a test martingale; the e-process never exceeds it
+    q_ref = devig(odds, "multiplicative")
+    lam = np.linspace(0, 1, 41)
+    idx = np.arange(n)
+    num = np.cumsum(np.log(lam[:, None] * model[idx, y] + (1 - lam)[:, None] * q_ref[idx, y]), axis=1)
+    log_num = np.log(np.exp(num - num.max(0)).mean(0)) + num.max(0)
+    log_true = np.cumsum(np.log(true_q[idx, y]))
+    assert (pa <= log_num - log_true + 1e-9).all()
+
+
+def test_null_family_json_roundtrip_and_ledger_with_drift_verifies():
+    from ladder_holdout.eprocess import NullFamily
+    from ladder_holdout.ledger import PrecommitLedger, verify_certificate
+
+    fam = NullFamily.robust()
+    assert NullFamily.from_json(fam.to_json()) == fam
+    odds, fair, model = _odds_rows(30, seed=11)
+    led = PrecommitLedger(null=fam, max_changes=1)
+    y = np.random.default_rng(1).integers(0, 3, 30)
+    import datetime as dt
+
+    t0 = dt.datetime(2020, 1, 1, tzinfo=dt.timezone.utc)
+
+    def iso(t):
+        return t.isoformat().replace("+00:00", "Z")
+
+    for i in range(30):
+        start = t0 + dt.timedelta(days=i)
+        led.commit(f"e{i}", model[i], starts_at=iso(start), committed_at=iso(start - dt.timedelta(hours=1)))
+    for i in range(30):
+        led.settle(f"e{i}", int(y[i]), odds=odds[i])
+    cert = led.certificate()
+    v = verify_certificate(cert)
+    assert v.ok, v.problems
+    assert np.isclose(v.recomputed["max_log_e"], led.ep.max_log_e)

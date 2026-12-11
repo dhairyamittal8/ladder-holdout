@@ -18,6 +18,11 @@ What this module adds on top of the textbook construction:
    (universal inference, Wasserman, Ramdas and Balakrishnan 2020). The statistic is upper-bounded by the true-theta
    test martingale, so it is an e-process for every member of the family at once: rejecting means the model beat
    *every* de-margining in Theta, not just a convenient one.
+   Two extensions widen the null further: NullFamily.union() (for example power and Shin together, see
+   NullFamily.robust()), and max_changes=C, which lets the true member switch up to C times over the record (a
+   bookmaker whose favourite-longshot shading drifts). The denominator is then the likelihood of the best member
+   path with at most C switches, updated by one Viterbi step per event, and the statistic is bounded by the test
+   martingale for the true path, so validity holds for every such path at once. Each extra switch costs power.
 3. A *betting confidence sequence* for the mean per-event log-loss gain (Waudby-Smith and Ramdas 2023, hedged
    capital), valid uniformly over time.
 
@@ -112,9 +117,40 @@ class NullFamily:
     def shin(hi: float = 0.12, n: int = 25) -> "NullFamily":
         return NullFamily("shin", tuple(float(x) for x in np.linspace(0.0, hi, n)))
 
+    @staticmethod
+    def union(*families: "NullFamily") -> "NullFamily":
+        """Every member of every family: the model must beat all of these de-vig methods at once.
+
+        Universal inference stays valid for a union, because the denominator is still at least the likelihood of
+        whichever member is true. Members are stored as (method, param) pairs.
+        """
+        members = []
+        for f in families:
+            members.extend(f.members())
+        return NullFamily("union", tuple(members))
+
+    @staticmethod
+    def robust() -> "NullFamily":
+        """Power and Shin de-vig families together (66 members), the default for the information test."""
+        return NullFamily.union(NullFamily.power(), NullFamily.shin())
+
+    def members(self) -> list:
+        if self.method == "union":
+            return [tuple(m) for m in self.params]
+        return [(self.method, p) for p in self.params]
+
+    def to_json(self) -> dict:
+        return {"method": self.method, "params": [list(m) if self.method == "union" else m for m in self.params]}
+
+    @staticmethod
+    def from_json(d: dict) -> "NullFamily":
+        if d["method"] == "union":
+            return NullFamily("union", tuple((str(m), p) for m, p in d["params"]))
+        return NullFamily(d["method"], tuple(d["params"]))
+
     def probs(self, odds) -> np.ndarray:
         """(G, ..., K) fair probabilities, one slice per family member."""
-        return np.stack([devig(odds, self.method, p) for p in self.params])
+        return np.stack([devig(odds, m, p) for m, p in self.members()])
 
 
 # ---------------------------------------------------------------- the market e-process
@@ -145,17 +181,23 @@ class MarketEProcess:
     lambdas: np.ndarray = field(default_factory=lambda: np.linspace(0.0, 1.0, 41))
     prior: np.ndarray | None = None
     reference: str = "multiplicative"
+    max_changes: int = 0
 
     def __post_init__(self) -> None:
         if not 0 < self.alpha < 1:
             raise ValueError("alpha must be in (0, 1)")
+        if int(self.max_changes) < 0:
+            raise ValueError("max_changes must be >= 0")
+        self.max_changes = int(self.max_changes)
         self.lambdas = np.asarray(self.lambdas, dtype=float)
         if self.lambdas.min() < 0 or self.lambdas.max() > 1:
             raise ValueError("lambdas must lie in [0, 1]")
         w = np.ones(len(self.lambdas)) if self.prior is None else np.asarray(self.prior, dtype=float)
         self._logw = np.log(w / w.sum())
         self._lognum = np.zeros(len(self.lambdas))
-        self._logden = np.zeros(len(self.null.params))
+        # _V[c, g]: best null log-likelihood so far among member paths that use c switches and sit at member g now
+        self._V = np.full((self.max_changes + 1, len(self.null.params)), -np.inf)
+        self._V[0] = 0.0
         self.t = 0
         self.log_e = 0.0
         self.max_log_e = 0.0
@@ -180,9 +222,9 @@ class MarketEProcess:
         r_y = self.lambdas * p[y] + (1.0 - self.lambdas) * q_ref[y]
         with np.errstate(divide="ignore"):
             self._lognum += np.log(r_y)
-        self._logden += np.log(np.maximum(q_null[:, y], 1e-300))
+        self._step_den(np.log(np.maximum(q_null[:, y], 1e-300)))
         self.t += 1
-        self.log_e = float(logsumexp(self._logw + self._lognum) - self._logden.max())
+        self.log_e = float(logsumexp(self._logw + self._lognum) - self._V.max())
         self.max_log_e = max(self.max_log_e, self.log_e)
         self.path.append(self.log_e)
         return self.log_e
@@ -207,14 +249,32 @@ class MarketEProcess:
         r_y = self.lambdas[:, None] * p[idx, y][None, :] + (1.0 - self.lambdas)[:, None] * q_ref[idx, y][None, :]
         with np.errstate(divide="ignore"):
             num = self._lognum[:, None] + np.cumsum(np.log(r_y), axis=1)
-        den = self._logden[:, None] + np.cumsum(np.log(np.maximum(q_null[:, idx, y], 1e-300)), axis=1)
-        path = logsumexp(self._logw[:, None] + num, axis=0) - den.max(axis=0)
-        self._lognum, self._logden = num[:, -1].copy(), den[:, -1].copy()
+        ll = np.log(np.maximum(q_null[:, idx, y], 1e-300))  # (G, n)
+        if self.max_changes == 0:
+            den = self._V[0][:, None] + np.cumsum(ll, axis=1)
+            den_max = den.max(axis=0)
+            self._V[0] = den[:, -1]
+        else:
+            den_max = np.empty(n)
+            for i in range(n):
+                self._step_den(ll[:, i])
+                den_max[i] = self._V.max()
+        path = logsumexp(self._logw[:, None] + num, axis=0) - den_max
+        self._lognum = num[:, -1].copy()
         self.t += n
         self.log_e = float(path[-1])
         self.max_log_e = max(self.max_log_e, float(path.max()))
         self.path.extend(path.tolist())
         return np.asarray(self.path)
+
+    def _step_den(self, ll: np.ndarray) -> None:
+        """One event of the null's best-path likelihood (a Viterbi step over members, at most max_changes switches)."""
+        if self.max_changes == 0:
+            self._V[0] += ll
+            return
+        best = self._V.max(axis=1)
+        switch = np.concatenate(([-np.inf], best[:-1]))[:, None]
+        self._V = ll[None, :] + np.maximum(self._V, switch)
 
     @property
     def e_value(self) -> float:
@@ -236,8 +296,9 @@ class MarketEProcess:
 
     @property
     def theta_hat(self):
-        """The null family member that fits the outcomes best so far (the adversary's choice)."""
-        return self.null.params[int(np.argmax(self._logden))]
+        """The null family member that fits the outcomes best so far (the adversary's choice; with drift, its current
+        member)."""
+        return self.null.params[int(np.argmax(self._V.max(axis=0)))]
 
     def summary(self) -> dict:
         return {
@@ -251,6 +312,7 @@ class MarketEProcess:
             "lambda_posterior_mean": self.lam_mean,
             "null_method": self.null.method,
             "null_size": len(self.null.params),
+            "null_max_changes": self.max_changes,
             "null_best_member": self.theta_hat,
         }
 

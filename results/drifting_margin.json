@@ -1,0 +1,66 @@
+{
+ "synthetic": true,
+ "reps": 200,
+ "matches": 4560,
+ "theta_changes": 3,
+ "alpha": 0.05,
+ "nulls": {
+  "point": {
+   "family": "multiplicative",
+   "members": 1,
+   "max_changes": 0
+  },
+  "power": {
+   "family": "power",
+   "members": 41,
+   "max_changes": 0
+  },
+  "robust": {
+   "family": "union",
+   "members": 66,
+   "max_changes": 0
+  },
+  "power_drift3": {
+   "family": "power",
+   "members": 41,
+   "max_changes": 3
+  },
+  "robust_drift3": {
+   "family": "union",
+   "members": 66,
+   "max_changes": 3
+  },
+  "power_drift10": {
+   "family": "power",
+   "members": 41,
+   "max_changes": 10
+  }
+ },
+ "rejection_rate": {
+  "drift": {
+   "point": 0.735,
+   "power": 0.165,
+   "robust": 0.165,
+   "power_drift3": 0.0,
+   "robust_drift3": 0.0,
+   "power_drift10": 0.0
+  },
+  "shin": {
+   "point": 0.195,
+   "power": 0.0,
+   "robust": 0.0,
+   "power_drift3": 0.0,
+   "robust_drift3": 0.0,
+   "power_drift10": 0.0
+  },
+  "edge": {
+   "point": 1.0,
+   "power": 0.995,
+   "robust": 0.995,
+   "power_drift3": 0.8,
+   "robust_drift3": 0.795,
+   "power_drift10": 0.14
+  }
+ },
+ "seconds": 167.1
+}

@@ -1,7 +1,7 @@
 """Command line.
 
     ladder-holdout gate predictions.csv --kind 1x2 --out gate_log.json   # one-shot paired gate (below)
-    ladder-holdout referee forecasts.csv [--null power] [--json out.json] # three-question anytime-valid referee
+    ladder-holdout referee forecasts.csv [--null power|robust] [--max-changes 3] [--json out.json] # three-question anytime-valid referee
     ladder-holdout verify certificate.json                                # check a proof-of-edge certificate offline
 
 referee CSV: one row per event, in time order. Columns `outcome` (0..K-1), `model_<k>` for each outcome k, and
@@ -83,10 +83,10 @@ def _load_referee(path: str):
     return p, y, {kw: m}
 
 
-def run_referee(path: str, null: str = "power", alpha: float = 0.05) -> dict:
+def run_referee(path: str, null: str = "power", alpha: float = 0.05, max_changes: int = 0) -> dict:
     from .referee import referee
     p, y, market = _load_referee(path)
-    return referee(p, y, alpha=alpha, null=null, **market)
+    return referee(p, y, alpha=alpha, null=null, max_changes=max_changes, **market)
 
 
 def run_verify(path: str, require_anchors: bool = False) -> tuple[bool, str]:
@@ -109,8 +109,10 @@ def main(argv=None) -> int:
     g.add_argument("--out", help="write the hash-chained gate log (JSON) here")
     rf = sub.add_parser("referee", help="anytime-valid test of a forecaster against market odds or prices")
     rf.add_argument("csv")
-    rf.add_argument("--null", choices=["point", "power", "shin"], default="power",
+    rf.add_argument("--null", choices=["point", "power", "shin", "robust"], default="power",
                     help="de-vig family the model has to beat (only used with odds_ columns)")
+    rf.add_argument("--max-changes", type=int, default=0,
+                    help="let the bookmaker's de-vig member change this many times (drifting bias)")
     rf.add_argument("--alpha", type=float, default=0.05)
     rf.add_argument("--json", help="write the full result here")
     vf = sub.add_parser("verify", help="recompute and check a proof-of-edge certificate")
@@ -118,7 +120,7 @@ def main(argv=None) -> int:
     vf.add_argument("--require-anchors", action="store_true", help="fail unless every commitment was anchored before its event")
     a = ap.parse_args(argv)
     if a.cmd == "referee":
-        r = run_referee(a.csv, a.null, a.alpha)
+        r = run_referee(a.csv, a.null, a.alpha, a.max_changes)
         print(f"{r['events']} events. Research output only, not advice.")
         print(r["verdict"])
         if a.json:

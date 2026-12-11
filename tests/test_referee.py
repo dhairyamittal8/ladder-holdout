@@ -65,3 +65,17 @@ def test_cli_referee_and_verify(tmp_path, world, capsys):
     assert main(["verify", str(cert)]) == 0
     assert main(["verify", str(cert), "--require-anchors"]) == 1
     assert "VALID" in capsys.readouterr().out
+
+
+def test_referee_robust_null_with_drift_runs_and_reports_it():
+    from ladder_holdout.simulate import market_odds, noisy_forecast, simulate_league, draw_outcomes
+
+    lg = simulate_league(20, 1, seed=4)
+    odds, fair = market_odds(lg.true_probs, noise_sd=0.12, seed=5)
+    y = draw_outcomes(lg.true_probs, seed=6)
+    r = referee(noisy_forecast(lg.true_probs, 0.06, seed=7), y, odds=odds, null="robust", max_changes=2)
+    info = r["information"]
+    assert info["null_method"] == "union" and info["null_size"] == 66 and info["null_max_changes"] == 2
+    r0 = referee(noisy_forecast(lg.true_probs, 0.06, seed=7), y, odds=odds, null="power")
+    # a wider null can only lower the evidence
+    assert info["max_log_e"] <= r0["information"]["max_log_e"] + 1e-9
