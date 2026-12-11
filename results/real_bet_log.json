@@ -58,6 +58,28 @@
   "kind": "brier",
   "n": 5040
  },
+ "tempering_eprocess_close_prob": {
+  "events": 5040,
+  "log_e": 3.4079599210747147,
+  "max_log_e": 5.3533271967261875,
+  "anytime_p": 0.004732379219407964,
+  "rejected_at_alpha": true,
+  "beta_posterior_mean": 1.1129360247142528,
+  "verdict": "underconfident",
+  "note": "null: outcomes follow the model's own probabilities; beta < 1 means flatten them"
+ },
+ "logistic_recalibration_close_prob": {
+  "intercept": -0.03176602220511861,
+  "slope": 1.0893700308167846,
+  "se": [
+   0.04843343669327952,
+   0.0483013408618776
+  ],
+  "lr_stat": 12.314357095110608,
+  "p_value_chi2_2df": 0.0021182213091979164,
+  "note": "fixed sample; H0 intercept 0 and slope 1"
+ },
+ "calibration_tests_run_on_this_record": 4,
  "probabilistic_sharpe_vs_0": 6.37058295152154e-09,
  "sharpe_per_bet": -0.08946604408830712,
  "min_track_record_95": Infinity,

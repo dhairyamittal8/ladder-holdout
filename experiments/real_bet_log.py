@@ -1,12 +1,17 @@
 """The full referee on a real betting record: 5,040 bets from the Elo model in experiments/real_market_gate.py.
 
-Data: examples/naive_elo_bets.csv (one row per bet, in match order): decimal odds taken (average closing odds),
-won (1/0), and close_prob (Pinnacle closing probability of the same outcome with the margin removed).
+Data: examples/naive_elo_bets.csv (one row per bet): decimal odds taken (average closing odds), won (1/0), and
+close_prob (Pinnacle closing probability of the same outcome with the margin removed). The shipped file is in outcome
+blocks (all home bets in match order, then draws, then aways), not in calendar order, and has no match id, so two
+bets on one match cannot be told apart; experiments/audit_naive_bets.py now writes calendar order with a match column
+when the source data can be downloaded. The sequential results below are for the file's order.
 
 Questions, each answered with a method that stays valid however often you look:
 1. Do these picks win more often than the sharp closing price says?          bet-log e-process + confidence sequence
 2. Is the ROI distinguishable from losing the margin?                          betting confidence sequence on ROI
-3. Is the closing price itself calibrated on the bets this model selects?     CORP decomposition + calibration test
+3. Is the closing price itself calibrated on the bets this model selects?     CORP decomposition + calibration test,
+                                                                              tempering e-process (added later), and a
+                                                                              logistic recalibration likelihood-ratio test
 4. Is the Sharpe ratio real, and how long a record would prove it?             probabilistic Sharpe, min track record
 Writes results/real_bet_log.json.
 """
@@ -23,7 +28,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from ladder_holdout.calibration import calibration_test, corp_decomposition  # noqa: E402
-from ladder_holdout.eprocess import BettingCS, bet_log_eprocess  # noqa: E402
+from ladder_holdout.eprocess import BettingCS, CalibrationEProcess, bet_log_eprocess  # noqa: E402
 from ladder_holdout.sharpe import min_track_record, probabilistic_sharpe  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -49,6 +54,21 @@ def main() -> dict:
     dec_close_log = corp_decomposition(q, won, "log")
     cal = calibration_test(q, won, reps=500)
     dec_naive = corp_decomposition(np.clip(1 / odds, 0, 1), won, "brier")
+    # added after the first version of this script: a test aimed at over/underconfidence (anytime), and a fixed-sample
+    # logistic recalibration test, logit P(win) = a + b logit(q), H0: a = 0, b = 1 (likelihood ratio, chi-square 2 df)
+    temper = CalibrationEProcess()
+    temper.run(np.stack([q, 1 - q], axis=1), (1 - won).astype(int))
+    xl = np.log(q / (1 - q))
+    X = np.stack([np.ones(n), xl], axis=1)
+    beta = np.zeros(2)
+    for _ in range(50):
+        pr = 1 / (1 + np.exp(-X @ beta))
+        info = X.T @ (X * (pr * (1 - pr))[:, None])
+        beta += np.linalg.solve(info, X.T @ (won - pr))
+    pr = 1 / (1 + np.exp(-X @ beta))
+    ll = lambda f: float(np.sum(won * np.log(f) + (1 - won) * np.log(1 - f)))  # noqa: E731
+    lr = 2 * (ll(pr) - ll(q))
+    se = np.sqrt(np.diag(np.linalg.inv(info)))
 
     out = {
         "data": "examples/naive_elo_bets.csv (real: football-data.co.uk closing odds, 6 leagues, holdout 2023-07 to 2025)",
@@ -63,6 +83,11 @@ def main() -> dict:
         "corp_close_prob_log": dec_close_log.__dict__,
         "calibration_test_close_prob": cal.__dict__,
         "corp_raw_implied_brier": dec_naive.__dict__,
+        "tempering_eprocess_close_prob": temper.summary(),
+        "logistic_recalibration_close_prob": {"intercept": float(beta[0]), "slope": float(beta[1]),
+                                              "se": se.tolist(), "lr_stat": lr, "p_value_chi2_2df": float(np.exp(-lr / 2)),
+                                              "note": "fixed sample; H0 intercept 0 and slope 1"},
+        "calibration_tests_run_on_this_record": 4,
         "probabilistic_sharpe_vs_0": probabilistic_sharpe(pnl),
         "sharpe_per_bet": float(pnl.mean() / pnl.std(ddof=1)),
         "min_track_record_95": min_track_record(pnl),
@@ -77,6 +102,8 @@ def main() -> dict:
     (ROOT / "results" / "real_bet_log.json").write_text(json.dumps(out, indent=1, default=float))
     print(f"bets {n}, ROI {out['roi']:+.3%} (95% CS {roi_path[-1][0]:+.3f} to {roi_path[-1][1]:+.3f})")
     print(f"excess win rate vs closing price {out['excess_win_rate']:+.4f} (95% CS {excess_path[-1][0]:+.4f} to {excess_path[-1][1]:+.4f})")
+    print(f"close calibrated on these picks? tempering e-process anytime p {temper.anytime_p:.3g} (beta {temper.beta_mean:.2f});"
+          f" logistic slope {beta[1]:.3f} (se {se[1]:.3f}), LR p {np.exp(-lr / 2):.3g}; CORP p {cal.p_value:.3g}")
     print(f"one-sided e-process: max e {np.exp(one['max_log_e']):.3g}, anytime p {one['anytime_p']:.3g}; two-sided anytime p {two['anytime_p']:.3g}")
     print(dec_close.text("closing price on these bets"))
     print(cal.text())
