@@ -76,7 +76,11 @@ def edge_map(model, outcomes, odds=None, market_probs=None, segments=None, alpha
         raise ValueError("give exactly one of odds or market_probs")
     if p.ndim != 2 or len(p) != len(y):
         raise ValueError("model must be (n, K) and outcomes length n")
+    if len(y) and (y.min() < 0 or y.max() >= p.shape[1]):
+        raise ValueError("outcomes must be indices 0..K-1")
     p = p / p.sum(axis=1, keepdims=True)
+    if odds is None and null is not None and len(null.params) > 1:
+        raise ValueError("a null family needs odds; with market_probs the given probabilities are the null")
     if odds is not None:
         o = np.asarray(odds, dtype=float)
         q = devig(o, "multiplicative")
@@ -109,7 +113,7 @@ def edge_map(model, outcomes, odds=None, market_probs=None, segments=None, alpha
         rows.append(row)
     names_ = [r["segment"] for r in rows]
     w = np.ones(len(rows))
-    if "all" in names_ and len(rows) > 1 and all_weight > 0:
+    if "all" in names_ and len(rows) > 1:
         w = np.full(len(rows), (1 - all_weight) / (len(rows) - 1))
         w[names_.index("all")] = all_weight
     cert = e_bh(np.array([r["e_value"] for r in rows]), alpha, weights=w)

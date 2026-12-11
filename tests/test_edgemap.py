@@ -71,3 +71,23 @@ def test_cli_edgemap(tmp_path, capsys):
     assert main(["edgemap", str(path), "--json", str(tmp_path / "m.json")]) == 0
     out = capsys.readouterr().out
     assert "segments" in out and "period season1" in out
+
+
+def test_edge_map_input_checks_and_zero_all_weight():
+    import numpy as np
+    import pytest
+
+    from ladder_holdout.edgemap import edge_map
+    from ladder_holdout.eprocess import NullFamily
+
+    rng = np.random.default_rng(0)
+    q = rng.dirichlet([3, 3, 3], size=200)
+    y = np.array([rng.choice(3, p=qi) for qi in q])
+    with pytest.raises(ValueError):
+        edge_map(q, y, market_probs=q, null=NullFamily.robust())
+    bad = y.copy()
+    bad[0] = -1
+    with pytest.raises(ValueError):
+        edge_map(q, bad, market_probs=q)
+    r = edge_map(q, y, market_probs=q, all_weight=0.0)
+    assert not any(row["certified"] for row in r["rows"] if row["segment"] == "all")

@@ -16,8 +16,10 @@ fixed de-vig member"), M_t - t is bounded by a martingale started at 0, so for a
 
 So `horizon=n` with `alpha` sets c = n / alpha: over the first n events a false alarm has probability at most alpha,
 the same guarantee as Ville's bound for the e-process from day one, but the detector does not carry the losses from
-before the change. Proofs: THEORY.md, section 9. The detected start (`onset`) is the window start with the largest
-evidence at the alarm; it is an estimate, not a guarantee.
+before the change. Proofs: THEORY.md, section 9. The detected start (`onset`) is an estimate, not a guarantee: with
+update() (or a window, or a null family) it is the restart with the largest evidence at the alarm; on run()'s fast
+path for a point null it is the start of the current CUSUM run, max(C, 1) x factor, for the trust weight with the
+largest CUSUM, which needs no per-restart storage. The two usually agree but need not.
 """
 
 from __future__ import annotations
@@ -142,17 +144,18 @@ class EdgeOnsetDetector:
 
     def run(self, p_model, y, odds=None, market_probs=None) -> np.ndarray:
         """Feed a whole sequence in time order. Returns the log M_t path so far."""
+        if len(np.atleast_1d(y)) == 0:
+            return np.asarray(self.path)
         p, y, q_ref, q_null = self._inputs(p_model, y, odds, market_probs)
         if p.ndim != 2:
             raise ValueError("need (n, K) model probabilities")
         if q_null.shape[0] == 1 and self.window is None and self._mode != "general":
             self._set_mode("fast")
             return self._run_point(p, y, q_ref, q_null[0])
+        o = None if odds is None else np.asarray(odds, dtype=float)
+        mp = None if market_probs is None else np.asarray(market_probs, dtype=float)
         for i in range(len(y)):
-            if odds is not None:
-                self.update(p[i], y[i], odds=np.asarray(odds, dtype=float)[i])
-            else:
-                self.update(p[i], y[i], market_probs=np.asarray(market_probs, dtype=float)[i])
+            self.update(p[i], y[i], odds=None if o is None else o[i], market_probs=None if mp is None else mp[i])
         return np.asarray(self.path)
 
     def _run_point(self, p, y, q_ref, q_null) -> np.ndarray:

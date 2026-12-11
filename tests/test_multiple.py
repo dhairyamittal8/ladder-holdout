@@ -155,3 +155,14 @@ def test_board_scope_is_more_permissive_than_model_scope():
     assert out["board"] is not None and (out["model"] is None or out["model"] >= out["board"])
     with pytest.raises(ValueError):
         Leaderboard(scope="everything")
+
+
+def test_leaderboard_bad_forecast_leaves_board_unchanged():
+    from ladder_holdout.multiple import Leaderboard
+
+    lb = Leaderboard()
+    lb.submit("a")
+    lb.submit("b")
+    with pytest.raises(ValueError):
+        lb.event(0, {"a": [0.5, 0.3, 0.2], "b": [0.5, 0.5]}, market_probs=[0.4, 0.3, 0.3])
+    assert lb.t == 0 and all(pr.t == 0 for pr in lb.procs)

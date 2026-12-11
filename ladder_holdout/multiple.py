@@ -97,12 +97,14 @@ def adjust_max(max_e, kappa: float = 0.1):
 def lond_adjust(max_e, share: float, alpha: float, levels: int = 10) -> np.ndarray:
     """Step adjuster matched to e-LOND's bars (see the module docstring): sum_{d < levels} b_d 1{max_e >= levels b_d},
     b_d = 1 / (alpha share (d + 1)). An e-value for any test martingale's running maximum; never decreases."""
+    if not 0 < alpha < 1:
+        raise ValueError("alpha must be in (0, 1)")
+    if levels < 1:
+        raise ValueError("levels must be >= 1")
     m = np.atleast_1d(np.asarray(max_e, dtype=float))
     share = np.broadcast_to(np.asarray(share, dtype=float), m.shape)
     out = np.zeros(m.shape)
     ok = share > 0
-    if levels < 1:
-        raise ValueError("levels must be >= 1")
     d = np.arange(levels)
     b = 1.0 / (alpha * share[ok, None] * (d[None, :] + 1))
     out[ok] = (b * (m[ok, None] >= levels * b)).sum(axis=1)
@@ -131,8 +133,9 @@ class OnlineEFDR:
     """Asynchronous e-LOND. add() registers a hypothesis; update(e) passes the current e-values of all hypotheses
     added so far (in the order they were added) and returns the indices certified now. Certifications are final.
 
-    Pass the e-process's *current* value at each look, never its running maximum: the bar moves as other models
-    are certified, so a past peak is not a value at a stopping time for today's bar."""
+    Pass the e-process's *current* value at each look, or an adjusted running maximum (lond_adjust, as Leaderboard
+    does with scope="model"), never the raw running maximum: the bar moves as other models are certified, so a past
+    peak is not a value at a stopping time for today's bar."""
 
     alpha: float = 0.05
     gamma: object = None  # callable j -> share; default_gamma if None
@@ -235,8 +238,12 @@ class Leaderboard:
         y = int(y)
         if not 0 <= y < len(q_ref):
             raise ValueError("outcome index out of range")
-        for name, p in forecasts.items():
-            self.procs[idx[name]]._advance(_check_probs(p), y, q_null, q_ref, period)
+        checked = {name: _check_probs(p) for name, p in forecasts.items()}  # check all before scoring any
+        for name, p in checked.items():
+            if p.shape != q_ref.shape:
+                raise ValueError(f"forecast from {name!r} has a different number of outcomes from the market")
+        for name, p in checked.items():
+            self.procs[idx[name]]._advance(p, y, q_null, q_ref, period)
         self.t += 1
         new = self.fdr.update(self.evidence())
         for j in new:

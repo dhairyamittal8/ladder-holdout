@@ -128,3 +128,8 @@ def test_composite_null_false_alarms_stay_below_bound():
         d.run(model, y, odds=odds)
         alarms += d.alarmed
     assert alarms / reps <= n / c + 0.05
+
+
+def test_empty_run_is_a_no_op():
+    d = EdgeOnsetDetector(threshold=100.0)
+    assert len(d.run(np.zeros((0, 3)), np.zeros(0, dtype=int), market_probs=np.zeros((0, 3)))) == 0
