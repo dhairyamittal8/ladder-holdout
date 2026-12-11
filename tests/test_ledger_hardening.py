@@ -188,7 +188,7 @@ def test_empty_and_tiny_inputs_give_clear_errors():
     assert len(KellyWealthEProcess().run(np.zeros((0, 2)), [], np.zeros((0, 2)))) == 0
     with pytest.raises(ValueError, match="at least one"):
         bet_log_eprocess([], [])
-    with pytest.raises(ValueError, match="at least two"):
+    with pytest.raises(ValueError, match="at least three"):
         referee([[0.5, 0.5]], [0], odds=[[2.0, 2.0]])
     with pytest.raises(ValueError, match="unknown null"):
         referee([[0.5, 0.5]] * 3, [0, 1, 0], odds=[[2.0, 2.0]] * 3, null="powr")
@@ -205,8 +205,8 @@ def test_cli_locks_odds_at_commit_and_verifier_can_require_it(tmp_path, capsys):
     assert main(["ledger", "commit", led, "--csv", str(c)]) == 0
     assert "price locked in" in capsys.readouterr().out
     assert main(["ledger", "settle", led, "--event", "a", "--outcome", "0"]) == 0
-    with pytest.raises(ValueError, match="locked in"):
-        main(["ledger", "settle", led, "--event", "b", "--outcome", "2", "--odds", "4.5,3.4,1.8"])
+    assert main(["ledger", "settle", led, "--event", "b", "--outcome", "2", "--odds", "4.5,3.4,1.8"]) == 2
+    assert "locked in" in capsys.readouterr().err
     assert main(["ledger", "settle", led, "--event", "b", "--outcome", "2"]) == 0
     cert = str(tmp_path / "cert.json")
     assert main(["ledger", "certify", led, "--out", cert]) == 0

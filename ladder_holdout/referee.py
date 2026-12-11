@@ -64,8 +64,12 @@ def referee(model, outcomes, odds=None, market_probs=None, alpha: float = 0.05, 
         raise ValueError("model must be (n, K) and outcomes length n")
     if (odds is None) == (market_probs is None):
         raise ValueError("give exactly one of odds or market_probs")
-    if len(y) < 2:
-        raise ValueError("need at least two events")
+    if len(y) < 3:
+        raise ValueError("need at least three events")
+    if not np.isfinite(p).all() or (p < 0).any() or (p.sum(axis=1) <= 0).any():
+        raise ValueError("model probabilities must be finite, non-negative and not all zero in a row")
+    if y.min() < 0 or y.max() >= p.shape[1]:
+        raise ValueError(f"outcomes must be integers from 0 to {p.shape[1] - 1} (the model's columns)")
     if labels is not None and len(labels) != p.shape[1]:
         raise ValueError("labels must name every outcome")
     families = {"point": NullFamily.point, "power": NullFamily.power, "shin": NullFamily.shin, "robust": NullFamily.robust}

@@ -287,6 +287,15 @@ def _csv_rows(path: str) -> list[dict]:
 
 
 def main(argv=None) -> int:
+    """Command-line entry point; bad input ends with a one-line error and exit code 2, not a traceback."""
+    try:
+        return _main(argv)
+    except (ValueError, FileNotFoundError) as e:
+        print(f"ladder-holdout: error: {e}", file=sys.stderr)
+        return 2
+
+
+def _main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="ladder-holdout")
     sub = ap.add_subparsers(dest="cmd", required=True)
     g = sub.add_parser("gate", help="run candidate-vs-incumbent predictions through the paired gate")

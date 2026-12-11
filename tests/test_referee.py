@@ -1,6 +1,7 @@
 import csv
 import json
 
+import numpy as np
 import pytest
 
 from ladder_holdout.cli import main, run_referee
@@ -118,3 +119,16 @@ def test_cli_reads_period_column_and_max_changes(tmp_path, capsys):
     assert r["information"]["null_max_changes"] == 2
     assert main(["referee", str(path), "--null", "robust", "--max-changes", "2"]) in (0, None)
     assert "null union" in capsys.readouterr().out
+
+
+def test_referee_rejects_bad_input_with_plain_messages():
+    p = np.full((10, 3), 1 / 3)
+    y = np.zeros(10, dtype=int)
+    with pytest.raises(ValueError, match="at least three events"):
+        referee(p[:2], y[:2], market_probs=p[:2])
+    with pytest.raises(ValueError, match="from 0 to 2"):
+        referee(p, y + 3, market_probs=p)
+    bad = p.copy()
+    bad[0, 0] = np.nan
+    with pytest.raises(ValueError, match="finite"):
+        referee(bad, y, market_probs=p)
