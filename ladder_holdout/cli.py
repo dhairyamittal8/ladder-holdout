@@ -77,6 +77,12 @@ def run_gate(path: str, kind: str, step_log_loss: float | None, max_queries: int
             "released_gain_log_loss": res.released_gain * max_log_loss(), "mean_holdout_diff_log_loss": float(hold_d.mean() * max_log_loss()), "log": gate.log}
 
 
+def _outcome_labels(path: str) -> list[str]:
+    with open(path, newline="") as f:
+        cols = next(csv.reader(f), [])
+    return [c[len("model_"):] for c in cols if c.startswith("model_")]
+
+
 def _load_referee(path: str, need_outcome: bool = True):
     rows = list(csv.DictReader(open(path, newline="")))
     if not rows:
@@ -103,7 +109,7 @@ def _load_referee(path: str, need_outcome: bool = True):
 def run_referee(path: str, null: str = "power", alpha: float = 0.05, max_changes: int = 0) -> dict:
     from .referee import referee
     p, y, market = _load_referee(path)
-    return referee(p, y, alpha=alpha, null=null, max_changes=max_changes, **market)
+    return referee(p, y, alpha=alpha, null=null, max_changes=max_changes, labels=_outcome_labels(path), **market)
 
 
 def run_leaderboard(path: str, null: str = "robust", alpha: float = 0.05, max_changes: int = 0,
@@ -390,7 +396,8 @@ def main(argv=None) -> int:
         from .report import html_report
         p, y, market = _load_referee(a.csv)
         page = html_report(p, y, title=a.title or f"{Path(a.csv).name}: model vs market", alpha=a.alpha, null=a.null,
-                           max_changes=a.max_changes, source_bytes=Path(a.csv).read_bytes(), **market)
+                           max_changes=a.max_changes, source_bytes=Path(a.csv).read_bytes(),
+                           labels=_outcome_labels(a.csv), **market)
         Path(a.out).write_text(page, encoding="utf-8")
         print(f"report written to {a.out} ({len(y)} events). Open it in any browser; it needs no internet.")
         return 0

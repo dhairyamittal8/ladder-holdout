@@ -134,8 +134,12 @@ def _card(question: str, yes: bool, answer_yes: str, answer_no: str, detail: str
 
 
 def html_report(model, outcomes, odds=None, market_probs=None, *, title: str = "Model vs market", alpha: float = 0.05,
-                null: str = "robust", max_changes: int = 0, periods=None, source_bytes: bytes | None = None) -> str:
-    """Run the referee, edge map and late-edge detector and return one HTML page (a string)."""
+                null: str = "robust", max_changes: int = 0, periods=None, source_bytes: bytes | None = None,
+                labels=None) -> str:
+    """Run the referee, edge map and late-edge detector and return one HTML page (a string).
+
+    `labels` names the outcomes (e.g. ["home", "draw", "away"]) where the page mentions one.
+    """
     from . import __version__
 
     if null not in _FAMILIES:
@@ -143,7 +147,8 @@ def html_report(model, outcomes, odds=None, market_probs=None, *, title: str = "
     p = np.asarray(model, float)
     y = np.asarray(outcomes, int)
     mk = {"odds": np.asarray(odds, float)} if odds is not None else {"market_probs": np.asarray(market_probs, float)}
-    r = referee(p, y, alpha=alpha, null=null, max_changes=max_changes, periods=periods, paths=True, **mk)
+    r = referee(p, y, alpha=alpha, null=null, max_changes=max_changes, periods=periods, paths=True,
+                labels=labels, **mk)
     fam = _FAMILIES[null]() if odds is not None else NullFamily.point()
     em = edge_map(p, y, alpha=alpha, null=fam, periods=periods, **mk)
     det = EdgeOnsetDetector(alpha=alpha, horizon=len(y), null=fam, window=2000 if len(fam.params) > 1 else None)
@@ -182,6 +187,11 @@ def html_report(model, outcomes, odds=None, market_probs=None, *, title: str = "
     cal_detail = (f"Evidence that the model's own probabilities are off peaked at e = {_fmt_e(cal['max_log_e'])} "
                   f"(anytime p = {cal['anytime_p']:.3g}). The record supports raising them to the power "
                   f"{cal['beta_posterior_mean']:.2f} and renormalising (below 1 flattens them).")
+    flag = cal.get("outcome_flag")
+    if flag is not None:
+        name = flag.get("label", f"outcome {flag['outcome']}")
+        cal_detail += (f" It also {flag['direction']} {name}: it gave it {100 * flag['model_mean']:.1f}% on average,"
+                       f" and it happened {100 * flag['observed']:.1f}% of the time.")
     cards.append(_card("Is it honest about its own confidence?", cal["rejected_at_alpha"],
                        cal["verdict"].capitalize(), "No evidence it is off", html.escape(cal_detail), yes_cls="warn"))
 

@@ -69,6 +69,10 @@ Null: y_t ~ p_t given the past, the model's own forecast. For β > 0 let p_{β,t
 
 **Proof.** p_{β,s} is a function of p_s alone, fixed before y_s. Under the null E[p_{β,s}(y_s) / p_s(y_s) | past] = Σ_k p_s(k) p_{β,s}(k) / p_s(k) = 1 (sum over outcomes with p_s(k) > 0, which carry all the null's mass). So each product is a nonnegative martingale with mean 1, and so is their average. Ville's inequality finishes. ∎
 
+**Offsets per outcome.** With `shifts`, each alternative is p_{β,δ,t} ∝ p_t^β exp(δ) for an offset vector δ with δ_0 = 0, over a grid of β and δ, mixed with prior weights π summing to 1: half on the δ = 0 members (uniform over β) and half uniform over the rest. The proof above goes through unchanged, because p_{β,δ,t} is still a function of p_t alone and a π-weighted average of test martingales is one. Since the δ = 0 members carry half the weight, E_t with offsets is at least half of E_t without them, at every t, on every record: the wider test can lose at most log 2 of evidence against a pure tempering alternative (checked in the tests).
+
+The referee names an outcome only when calibration is rejected, the data favour the offset members over the δ = 0 members by a Bayes factor of at least 3 (prior odds 1), and the posterior's average forecast for that outcome moves by at least one percentage point when the offsets are added. That naming is descriptive, not a second test. In simulation it never named an outcome when the truth was pure tempering (p^0.8 or p^1.25, 60 records each).
+
 The posterior mean of β under the uniform prior is reported as the tempering the record supports. The test can reject for a model with real information that is overconfident, and pass a model with no information that is calibrated (the market itself): it is a separate question from sections 1 to 5.
 
 ## 6. Many models at once: false discovery rate

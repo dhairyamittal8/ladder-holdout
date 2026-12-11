@@ -365,10 +365,18 @@ class CalibrationEProcess:
 
     A model can carry real information and still be overconfident; this test and MarketEProcess answer different
     questions. It needs no market.
+
+    `shifts` (a grid of log-odds offsets, for example np.linspace(-0.4, 0.4, 9)) widens the alternative to
+    p_beta,delta proportional to p ** beta * exp(delta_k), which also catches a model that is wrong about one outcome
+    in particular (a football model that underrates draws). Outcome 0 is the reference (delta_0 = 0). Half the prior
+    weight stays on the pure-tempering members, so the wider family costs at most a factor of 2 against a pure
+    tempering alternative. The posterior-mean offsets are reported per outcome.
     """
 
     alpha: float = 0.05
     betas: np.ndarray = field(default_factory=lambda: np.round(np.linspace(0.5, 1.5, 21), 6))
+    shifts: np.ndarray | None = None
+    chunk: int = 2048
 
     def __post_init__(self) -> None:
         if not 0 < self.alpha < 1:
@@ -376,11 +384,43 @@ class CalibrationEProcess:
         self.betas = np.asarray(self.betas, dtype=float)
         if self.betas.min() <= 0:
             raise ValueError("betas must be positive")
-        self._logw = np.zeros(len(self.betas))
+        if self.shifts is not None:
+            self.shifts = np.asarray(self.shifts, dtype=float).ravel()
+            if self.shifts.size == 0 or not np.isfinite(self.shifts).all():
+                raise ValueError("shifts must be a non-empty grid of finite log-odds offsets")
+        self._K: int | None = None
+        self._beta = self.betas
+        self._delta = None  # (G, K) once K is known
+        self._logw = None
         self.t = 0
         self.log_e = 0.0
         self.max_log_e = 0.0
         self.path: list[float] = []
+        self._psum = None
+        self._ycount = None
+
+    def _build(self, K: int) -> None:
+        B = len(self.betas)
+        if self.shifts is None:
+            self._beta, self._delta = self.betas, np.zeros((B, K))
+            prior = np.full(B, 1.0 / B)
+        else:
+            grids = np.meshgrid(*([self.shifts] * (K - 1)), indexing="ij")
+            d = np.stack([g.ravel() for g in grids], axis=1)  # (M, K-1)
+            d = np.unique(np.vstack([np.zeros((1, K - 1)), d]), axis=0)
+            d = np.hstack([np.zeros((len(d), 1)), d])  # (M, K), outcome 0 is the reference
+            zero = ~np.any(d != 0, axis=1)
+            M = len(d)
+            self._beta = np.repeat(self.betas, M)
+            self._delta = np.tile(d, (B, 1))
+            z = np.tile(zero, B)
+            prior = np.where(z, 0.5 / z.sum(), 0.5 / max((~z).sum(), 1)) if (~z).any() else np.full(B, 1.0 / B)
+        self._K = K
+        self._logw = np.log(prior)
+        self._psum = np.zeros(K)
+        self._ycount = np.zeros(K)
+        self._zero = ~np.any(self._delta != 0, axis=1)
+        self._fsum = np.zeros((len(self._beta), K))
 
     def run(self, p_model, y) -> np.ndarray:
         """Feed events in time order; returns the log e-value path."""
@@ -390,17 +430,41 @@ class CalibrationEProcess:
         p = _check_probs(p_model)
         if p.ndim != 2 or len(p) != len(y) or y.min() < 0 or y.max() >= p.shape[1]:
             raise ValueError("need (n, K) model probabilities and n outcomes in range")
-        lp = np.log(np.clip(p, 1e-12, 1.0))  # (n, K)
-        tl = self.betas[:, None, None] * lp[None]  # (B, n, K)
-        ll = tl[:, np.arange(len(y)), y] - logsumexp(tl, axis=2) - lp[np.arange(len(y)), y][None]  # (B, n)
-        cum = self._logw[:, None] + np.cumsum(ll, axis=1)
-        path = logsumexp(cum, axis=0) - math.log(len(self.betas))
-        self._logw = cum[:, -1]
+        if self._K is None:
+            self._build(p.shape[1])
+        elif p.shape[1] != self._K:
+            raise ValueError("number of outcomes changed between calls")
+        self._psum += p.sum(axis=0)
+        self._ycount += np.bincount(y, minlength=self._K)
+        lp_all = np.log(np.clip(p, 1e-12, 1.0))  # (n, K)
+        out = []
+        for a in range(0, len(y), self.chunk):
+            lp, yy = lp_all[a:a + self.chunk], y[a:a + self.chunk]
+            idx = np.arange(len(yy))
+            tl = self._beta[:, None, None] * lp[None] + self._delta[:, None, :]  # (G, n, K)
+            lz = logsumexp(tl, axis=2)  # (G, n)
+            ll = tl[:, idx, yy] - lz - lp[idx, yy][None]  # (G, n)
+            self._fsum += np.exp(tl - lz[:, :, None]).sum(axis=1)  # each member's forecasts, summed
+            cum = self._logw[:, None] + np.cumsum(ll, axis=1)
+            out.append(logsumexp(cum, axis=0))
+            self._logw = cum[:, -1]
+        path = np.concatenate(out)
         self.t += len(y)
         self.log_e = float(path[-1])
         self.max_log_e = max(self.max_log_e, float(path.max()))
         self.path.extend(path.tolist())
         return np.asarray(self.path)
+
+    def _posterior(self) -> np.ndarray:
+        w = np.exp(self._logw - self._logw.max())
+        return w / w.sum()
+
+    @property
+    def shift_means(self) -> np.ndarray | None:
+        """Posterior-mean log-odds offset per outcome (outcome 0 is 0); None without shifts or before any event."""
+        if self.shifts is None or self._logw is None:
+            return None
+        return self._posterior() @ self._delta
 
     @property
     def rejected(self) -> bool:
@@ -412,15 +476,50 @@ class CalibrationEProcess:
 
     @property
     def beta_mean(self) -> float:
-        w = np.exp(self._logw - self._logw.max())
-        return float((w * self.betas).sum() / w.sum())
+        if self._logw is None:
+            return 1.0
+        return float(self._posterior() @ self._beta)
 
     def summary(self) -> dict:
         b = self.beta_mean
         lean = "no evidence of miscalibration" if not self.rejected else ("overconfident" if b < 1 else "underconfident")
-        return {"events": self.t, "log_e": self.log_e, "max_log_e": self.max_log_e, "anytime_p": self.anytime_p,
-                "rejected_at_alpha": self.rejected, "beta_posterior_mean": b, "verdict": lean,
-                "note": "null: outcomes follow the model's own probabilities; beta < 1 means flatten them"}
+        out = {"events": self.t, "log_e": self.log_e, "max_log_e": self.max_log_e, "anytime_p": self.anytime_p,
+               "rejected_at_alpha": self.rejected, "beta_posterior_mean": b, "verdict": lean,
+               "note": "null: outcomes follow the model's own probabilities; beta < 1 means flatten them"}
+        if self._psum is not None and self.t:
+            out["mean_model_prob"] = (self._psum / self.t).tolist()
+            out["observed_rate"] = (self._ycount / self.t).tolist()
+        sm = self.shift_means
+        if sm is not None:
+            out["shift_posterior_mean"] = sm.tolist()
+            parts = []
+            if self.rejected:
+                # Does the record want more than tempering? Compare the posterior's forecasts with and without the
+                # per-outcome offsets, and how strongly the data favour the offsets (a Bayes factor, prior odds 1).
+                post, z = self._posterior(), self._zero
+                full = post @ self._fsum / self.t
+                temper = (post[z] / post[z].sum()) @ self._fsum[z] / self.t
+                bf = float(np.exp(logsumexp(self._logw[~z]) - logsumexp(self._logw[z])))
+                out["shift_bayes_factor"] = bf
+                k = int(np.argmax(np.abs(full - temper)))
+                gap = float(full[k] - temper[k])
+                if bf >= 3 and abs(gap) >= 0.01:
+                    out["outcome_flag"] = {"outcome": k, "model_mean": out["mean_model_prob"][k],
+                                           "observed": out["observed_rate"][k],
+                                           "direction": "underrated" if gap > 0 else "overrated"}
+                if b < 0.95:
+                    parts.append("overconfident")
+                elif b > 1.05:
+                    parts.append("underconfident")
+                if "outcome_flag" in out:
+                    f = out["outcome_flag"]
+                    parts.append(f"{f['direction']} outcome {f['outcome']}")
+                out["verdict"] = ", and ".join(parts) if parts else "miscalibrated"
+        return out
+
+
+#: the log-odds offsets the referee uses for two- and three-outcome markets (about -33% to +49% on the odds)
+CALIBRATION_SHIFTS = np.round(np.linspace(-0.4, 0.4, 9), 6)
 
 
 # ---------------------------------------------------------------- can a bettor actually make money? (margin included)

@@ -1,8 +1,10 @@
 """CalibrationEProcess: anytime test that outcomes follow the model's own probabilities."""
+import math
+
 import numpy as np
 import pytest
 
-from ladder_holdout.eprocess import CalibrationEProcess
+from ladder_holdout.eprocess import CALIBRATION_SHIFTS, CalibrationEProcess
 from ladder_holdout.simulate import draw_outcomes, simulate_league
 
 
@@ -63,3 +65,54 @@ def test_referee_and_report_carry_calibration(league):
     assert "calibration: overconfident" in r["verdict"]
     page = html_report(pt, y, market_probs=p)
     assert "Is it honest about its own confidence?" in page and "Overconfident" in page
+
+
+def _draw(p, rng):
+    return np.minimum((rng.random(len(p))[:, None] > np.cumsum(p, 1)).sum(1), p.shape[1] - 1)
+
+
+def test_shifts_cost_at_most_a_factor_of_two_against_pure_tempering():
+    rng = np.random.default_rng(5)
+    p = rng.dirichlet([3, 2, 3], size=800)
+    t = p ** 0.8
+    y = _draw(t / t.sum(1, keepdims=True), rng)
+    plain = CalibrationEProcess()
+    plain.run(p, y)
+    wide = CalibrationEProcess(shifts=CALIBRATION_SHIFTS)
+    wide.run(p, y)
+    assert np.all(np.asarray(wide.path) >= np.asarray(plain.path) + math.log(0.5) - 1e-9)
+
+
+def test_shifts_catch_an_underrated_draw_and_name_it():
+    rng = np.random.default_rng(8)
+    p = rng.dirichlet([6, 4, 5], size=4000)
+    t = p * np.exp([0.0, 0.35, 0.0])
+    t /= t.sum(1, keepdims=True)
+    y = _draw(t, rng)
+    plain = CalibrationEProcess()
+    plain.run(p, y)
+    wide = CalibrationEProcess(shifts=CALIBRATION_SHIFTS)
+    wide.run(p[:1000], y[:1000])
+    wide.run(p[1000:], y[1000:])  # chunked feeding gives the same process
+    one = CalibrationEProcess(shifts=CALIBRATION_SHIFTS)
+    one.run(p, y)
+    assert np.allclose(wide.path, one.path)
+    s = wide.summary()
+    assert wide.max_log_e > plain.max_log_e
+    assert s["rejected_at_alpha"] and s["outcome_flag"]["outcome"] == 1
+    assert s["outcome_flag"]["direction"] == "underrated" and "underrated outcome 1" in s["verdict"]
+    assert 0.15 < s["shift_posterior_mean"][1] - s["shift_posterior_mean"][2] < 0.55
+
+
+def test_referee_names_the_flagged_outcome():
+    from ladder_holdout.referee import referee
+    rng = np.random.default_rng(9)
+    p = rng.dirichlet([6, 4, 5], size=3000)
+    t = p * np.exp([0.0, 0.4, 0.0])
+    t /= t.sum(1, keepdims=True)
+    y = _draw(t, rng)
+    r = referee(p, y, market_probs=p, labels=["home", "draw", "away"])
+    assert "underrated draw" in r["calibration"]["verdict"]
+    assert "draw: model" in r["verdict"]
+    with pytest.raises(ValueError):
+        referee(p, y, market_probs=p, labels=["home", "away"])

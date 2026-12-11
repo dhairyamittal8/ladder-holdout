@@ -25,6 +25,7 @@ import numpy as np
 
 from .calibration import corp_decomposition, one_vs_rest
 from .eprocess import (
+    CALIBRATION_SHIFTS,
     BettingCS,
     CalibrationEProcess,
     KellyWealthEProcess,
@@ -43,7 +44,7 @@ def _log_loss(p: np.ndarray, y: np.ndarray, clip: float) -> np.ndarray:
 
 
 def referee(model, outcomes, odds=None, market_probs=None, alpha: float = 0.05, clip_p: float = 0.01,
-            null: str = "power", max_changes: int = 0, periods=None, paths: bool = False) -> dict:
+            null: str = "power", max_changes: int = 0, periods=None, paths: bool = False, labels=None) -> dict:
     """Run the four-question referee on (n, K) model probabilities, outcomes in 0..K-1 and the market.
 
     Rows must be in time order and the model's row t must have been fixed before outcome t was known.
@@ -55,6 +56,7 @@ def referee(model, outcomes, odds=None, market_probs=None, alpha: float = 0.05, 
     `periods` (one label per row, for example the season) allows those switches only where the label changes,
     which costs much less power than allowing them anywhere. Labels must come from the calendar, not the results.
     `paths=True` adds out["paths"]: the log e-value after every event for the information and profit tests.
+    `labels` (one name per outcome, e.g. ["home", "draw", "away"]) names the outcome the calibration line flags.
     """
     p = np.asarray(model, dtype=float)
     y = np.asarray(outcomes, dtype=int)
@@ -64,6 +66,8 @@ def referee(model, outcomes, odds=None, market_probs=None, alpha: float = 0.05, 
         raise ValueError("give exactly one of odds or market_probs")
     if len(y) < 2:
         raise ValueError("need at least two events")
+    if labels is not None and len(labels) != p.shape[1]:
+        raise ValueError("labels must name every outcome")
     families = {"point": NullFamily.point, "power": NullFamily.power, "shin": NullFamily.shin, "robust": NullFamily.robust}
     if null not in families:
         raise ValueError(f"unknown null {null!r}; choose one of {sorted(families)}")
@@ -140,9 +144,13 @@ def referee(model, outcomes, odds=None, market_probs=None, alpha: float = 0.05, 
             "note": "intersection-union: lower bounds hold for 'model beats every de-vig member' with no multiplicity cost",
         }
 
-    cal = CalibrationEProcess(alpha=alpha)
+    cal = CalibrationEProcess(alpha=alpha, shifts=CALIBRATION_SHIFTS if p.shape[1] <= 3 else None)
     cal.run(p, y)
     out["calibration"] = cal.summary()
+    flag = out["calibration"].get("outcome_flag")
+    if flag is not None and labels is not None:
+        flag["label"] = str(labels[flag["outcome"]])
+        out["calibration"]["verdict"] = out["calibration"]["verdict"].replace(f"outcome {flag['outcome']}", flag["label"])
 
     def corp(probs):
         parts = [corp_decomposition(xi, yi, "brier") for xi, yi in one_vs_rest(probs, y)]
@@ -194,6 +202,10 @@ def _verdict(r: dict) -> str:
     if cal is not None:
         calline = (f"calibration: {cal['verdict']} (anytime p {cal['anytime_p']:.3g};"
                    f" the record supports tempering by {cal['beta_posterior_mean']:.2f})")
+        flag = cal.get("outcome_flag")
+        if flag is not None:
+            calline += (f"; {flag.get('label', 'outcome ' + str(flag['outcome']))}: model {100 * flag['model_mean']:.1f}%"
+                        f" on average, happened {100 * flag['observed']:.1f}%")
     lines.append(f"{word} (log-loss gain {acc['gain_log_loss']:+.5f}; {100 * (1 - a):.0f}% anytime CS exact [{lo:+.4f}, {hi:+.4f}],"
                  f" asymptotic [{alo:+.4f}, {ahi:+.4f}])")
     if fam is not None:
