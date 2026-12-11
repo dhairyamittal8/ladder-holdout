@@ -25,6 +25,7 @@ import numpy as np
 
 from .eprocess import BatchMarketEProcess, MarketEProcess, NullFamily, batch_bounds, devig
 from .multiple import e_bh
+from .numeraire import HullEProcess
 
 FAV_CUTS = (0.45, 0.60)
 GAP_CUTS = (0.03, 0.08)
@@ -59,7 +60,7 @@ def default_segments(p, q, names=None, periods=None) -> dict:
 
 def edge_map(model, outcomes, odds=None, market_probs=None, segments=None, alpha: float = 0.05,
              null: NullFamily | None = None, periods=None, names=None, min_events: int = 30,
-             all_weight: float = 0.5, batches=None) -> dict:
+             all_weight: float = 0.5, batches=None, per_match: bool = False) -> dict:
     """Information test per segment, certified with weighted e-BH. Returns rows sorted by evidence, and settings.
 
     segments: dict name -> boolean mask (length n), fixed before looking at results; default_segments() if None.
@@ -71,6 +72,8 @@ def edge_map(model, outcomes, odds=None, market_probs=None, segments=None, alpha
     segment's null is "at least one bookmaker is calibrated on it"), and segments use the first book's prices.
     batches: one label per event (e.g. the matchday). Each segment's test then settles a batch's matches of that
     segment together (BatchMarketEProcess), valid however results inside a batch depend on each other.
+    per_match=True tests each segment against the per-match hull null (HullEProcess): the bookmaker may pick any
+    de-vig member, or mixture of members, on every match.
     """
     if not 0 <= all_weight < 1:
         raise ValueError("all_weight must be in [0, 1)")
@@ -121,7 +124,10 @@ def edge_map(model, outcomes, odds=None, market_probs=None, segments=None, alpha
             log_e = []
             for ob in (books or [o]):  # with several bookmakers: the smallest e-value, one per book
                 mk = {"odds": ob[mask]} if ob is not None else {"market_probs": q[mask]}
-                if batches is not None:
+                if per_match and ob is not None:
+                    e = HullEProcess(alpha=alpha, null=fam)
+                    e.run(p[mask], y[mask], batches=batches[mask] if batches is not None else None, **mk)
+                elif batches is not None:
                     e = BatchMarketEProcess(alpha=alpha, null=fam)
                     e.run(p[mask], y[mask], batches[mask], **mk)
                 else:
@@ -142,5 +148,5 @@ def edge_map(model, outcomes, odds=None, market_probs=None, segments=None, alpha
         r["certified"] = bool(c)
     rows.sort(key=lambda r: (not r["certified"], -r["e_value"]))
     return {"alpha": alpha, "segments": len(rows), "null_method": fam.method, "null_size": len(fam.params),
-            "all_weight": all_weight, "batched": batches is not None,
+            "all_weight": all_weight, "batched": batches is not None, "per_match": bool(per_match and o is not None),
             "books": len(books) if books else 1, "rows": rows}

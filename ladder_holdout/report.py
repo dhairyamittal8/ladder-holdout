@@ -158,8 +158,8 @@ def html_report(model, outcomes, odds=None, market_probs=None, *, title: str = "
     r = referee(p, y, alpha=alpha, null=null, max_changes=max_changes, periods=periods, paths=True,
                 labels=labels, batches=batches, closing=closing, per_match=per_match, **mk)
     fam = _FAMILIES[null]() if odds is not None else NullFamily.point()
-    em = edge_map(p, y, alpha=alpha, null=fam, periods=periods, batches=batches, **mk)
-    ds = detect(p, y, alpha=alpha, null=fam, batches=batches,
+    em = edge_map(p, y, alpha=alpha, null=fam, periods=periods, batches=batches, per_match=per_match, **mk)
+    ds = detect(p, y, alpha=alpha, null=fam, batches=batches, per_match=per_match,
                 window=2000 if len(fam.params) > 1 and batches is None else None, **mk)
     n = len(y)
 

@@ -129,7 +129,7 @@ def run_referee(path: str, null: str = "power", alpha: float = 0.05, max_changes
 
 
 def run_leaderboard(path: str, null: str = "robust", alpha: float = 0.05, max_changes: int = 0,
-                    max_models: int | None = None, scope: str = "model") -> dict:
+                    max_models: int | None = None, scope: str = "model", per_match: bool = False) -> dict:
     from .eprocess import NullFamily
     from .multiple import Leaderboard, uniform_gamma
     rows = list(csv.DictReader(open(path, newline="")))
@@ -159,7 +159,7 @@ def run_leaderboard(path: str, null: str = "robust", alpha: float = 0.05, max_ch
         raise SystemExit(f"need odds_<k> or market_<k> columns for the suffixes {sfx}"
                          " (or odds_<bookmaker>_<k> for one or more bookmakers)")
     fam = {"point": NullFamily.point, "power": NullFamily.power, "shin": NullFamily.shin, "robust": NullFamily.robust}[null]()
-    board = Leaderboard(alpha=alpha, null=fam, max_changes=max_changes, scope=scope,
+    board = Leaderboard(alpha=alpha, null=fam, max_changes=max_changes, scope=scope, per_match=per_match,
                         gamma=uniform_gamma(max_models) if max_models else None)
     log = []
     for i, r in enumerate(rows):
@@ -189,26 +189,26 @@ def run_leaderboard(path: str, null: str = "robust", alpha: float = 0.05, max_ch
             "gamma": f"equal shares 1/{max_models}" if max_models else "default (number of models not fixed)"}
 
 
-def run_edgemap(path: str, null: str = "robust", alpha: float = 0.05) -> dict:
+def run_edgemap(path: str, null: str = "robust", alpha: float = 0.05, per_match: bool = False) -> dict:
     from .edgemap import edge_map
     from .eprocess import NullFamily
     p, y, market = _load_referee(path)
     market.pop("closing", None)
     fam = {"point": NullFamily.point, "power": NullFamily.power, "shin": NullFamily.shin, "robust": NullFamily.robust}[null]()
-    return edge_map(p, y, alpha=alpha, null=fam, **market)
+    return edge_map(p, y, alpha=alpha, null=fam, per_match=per_match, **market)
 
 
 def run_detect(path: str, null: str = "point", alpha: float = 0.05, horizon: int | None = None,
-               window: int | None = None) -> dict:
+               window: int | None = None, per_match: bool = False) -> dict:
     from .detect import detect
     from .eprocess import NullFamily
     p, y, market = _load_referee(path)
     market.pop("periods", None)
     market.pop("closing", None)
     fam = {"point": NullFamily.point, "power": NullFamily.power, "shin": NullFamily.shin, "robust": NullFamily.robust}[null]()
-    if window is None and len(fam.params) > 1 and "batches" not in market:
+    if window is None and len(fam.params) > 1 and "batches" not in market and not per_match:
         window = 2000  # bounds time and memory for a composite null; still valid
-    r = detect(p, y, alpha=alpha, horizon=horizon, null=fam, window=window, **market)
+    r = detect(p, y, alpha=alpha, horizon=horizon, null=fam, window=window, per_match=per_match, **market)
     r.pop("path")
     return r | {"null": null, "window": window}
 
@@ -372,6 +372,7 @@ def _main(argv=None) -> int:
     lb.add_argument("csv")
     lb.add_argument("--null", choices=["point", "power", "shin", "robust"], default="robust")
     lb.add_argument("--max-changes", type=int, default=0)
+    lb.add_argument("--per-match", action="store_true", help="the bookmaker may re-shade every match")
     lb.add_argument("--alpha", type=float, default=0.05)
     lb.add_argument("--max-models", type=int, help="the most models that will ever be submitted (equal error shares)")
     lb.add_argument("--scope", choices=["model", "board"], default="model",
@@ -381,12 +382,14 @@ def _main(argv=None) -> int:
     em = sub.add_parser("edgemap", help="where is the edge? the information test per segment, with FDR control")
     em.add_argument("csv", help="same format as for referee")
     em.add_argument("--null", choices=["point", "power", "shin", "robust"], default="robust")
+    em.add_argument("--per-match", action="store_true", help="the bookmaker may re-shade every match")
     em.add_argument("--alpha", type=float, default=0.05)
     em.add_argument("--json", help="write the full result here")
     dt = sub.add_parser("detect", help="when did an edge start? a change detector with a false-alarm bound")
     dt.add_argument("csv", help="same format as for referee")
     dt.add_argument("--horizon", type=int, help="events to cover with the false-alarm bound (default: the rows)")
     dt.add_argument("--null", choices=["point", "power", "shin", "robust"], default="point")
+    dt.add_argument("--per-match", action="store_true", help="the bookmaker may re-shade every match")
     dt.add_argument("--alpha", type=float, default=0.05)
     dt.add_argument("--window", type=int, help="keep only the last N restarts")
     rp = sub.add_parser("report", help="one self-contained HTML page: referee, edge map and late-edge detector")
@@ -449,10 +452,12 @@ def _main(argv=None) -> int:
         print(f"report written to {a.out} ({len(y)} events). Open it in any browser; it needs no internet.")
         return 0
     if a.cmd == "detect":
-        r = run_detect(a.csv, a.null, a.alpha, a.horizon, a.window)
+        r = run_detect(a.csv, a.null, a.alpha, a.horizon, a.window, a.per_match)
         print(f"{r['events']} events" + (f" in {r['batches']} batches (settled a batch at a time)" if "batches" in r
                                          else "")
               + (f", against each of {len(r['books'])} bookmakers (hardest {r['hardest_book']})" if "books" in r else "")
+              + (", the bookmaker free to change its margin removal on every match" if r.get("null_scope") == "per match"
+                 else "")
               + f", {r['guarantee']}. Research output only, not advice.")
         if r["alarmed"]:
             print(f"  ALARM at event {r['alarm_at']}: the model started beating the market, "
@@ -461,8 +466,9 @@ def _main(argv=None) -> int:
             print(f"  no alarm: log statistic {r['log_stat']:.2f}, alarm at {math.log(r['threshold']):.2f}")
         return 0
     if a.cmd == "edgemap":
-        r = run_edgemap(a.csv, a.null, a.alpha)
-        print(f"{r['segments']} segments, FDR level {a.alpha}, null {r['null_method']} ({r['null_size']} members). "
+        r = run_edgemap(a.csv, a.null, a.alpha, a.per_match)
+        print(f"{r['segments']} segments, FDR level {a.alpha}, null {r['null_method']} ({r['null_size']} members"
+              + (", free to change on every match" if r["per_match"] else "") + "). "
               "Segments are fixed in advance from pre-match information. Research output only, not advice.")
         for row in r["rows"]:
             mark = "CERTIFIED" if row["certified"] else ("" if row["tested"] else "too few events")
@@ -474,7 +480,7 @@ def _main(argv=None) -> int:
             print(f"full result written to {a.json}")
         return 0
     if a.cmd == "leaderboard":
-        r = run_leaderboard(a.csv, a.null, a.alpha, a.max_changes, a.max_models, a.scope)
+        r = run_leaderboard(a.csv, a.null, a.alpha, a.max_changes, a.max_models, a.scope, a.per_match)
         print(f"{r['events']} events, {r['models']} models, FDR level {a.alpha}, null scope {a.scope} ({r['gamma']})"
               + (f"; each model has to beat all {len(r['books'])} bookmakers ({', '.join(r['books'])})"
                  if "books" in r else "")

@@ -61,6 +61,8 @@ The solver is a log-barrier Newton method on the primal problem, vectorised over
 
 **What it costs.** The model is credited only for the part of its disagreement with the market that no re-shading of the odds explains, KL(r ‖ hull) instead of KL(r ‖ q_{θ*}). The cost does not grow with the number of events or switches, unlike section 3. A model whose only "edge" is knowing the bookmaker's tilt better than the family's single best member gets nothing, by design.
 
+**On the board and in the edge map.** `Leaderboard(per_match=True)` and `edge_map(per_match=True)` give each model or segment this e-process in place of section 2's. Sections 6 and 8 need only that each is an e-process under its null, which Claim 1 gives.
+
 **Batches and books.** With batches, the factor for batch b is 1 + u c_b D_b with D_b = mean over the batch of (E_t(y_t) − 1) and c_b = 1 / max(−mean_t min_k (E_{t,k} − 1), 1e-12), mixed over u as in section 5c. Each event's distribution given the earlier batches lies in the hull, so E[D_b | F] ≤ 0 by linearity whatever the dependence inside the batch, and E_t(y_t) ≥ min_k E_{t,k} keeps the factor non-negative. With several bookmakers the evidence is the minimum over books, as in section 5d.
 
 ## 4. Profit at the real odds (`KellyWealthEProcess`)
@@ -274,6 +276,8 @@ Let f_s^λ be the factor of section 1 for event s, and E_{j:t} = Σ_λ w_λ Π_{
 With `horizon=n` the threshold is c = n / α, so the probability of any false alarm during the first n events is at most α, the same kind of guarantee as Ville's bound for the e-process from day one. The reported onset (the start of the strongest window at the alarm) is an estimate with no guarantee.
 
 **By batch, and against several bookmakers** (`BatchEdgeOnsetDetector`, `detect`). With batches, f_k is the batch factor of 5c, 1 + u c_max D_k, which has conditional mean at most 1 under each null member given the earlier batches, whatever the dependence inside batch k. For one u and the true member, S_k = (S_{k−1} + 1) f_k gives E[S_k | earlier batches] ≤ S_{k−1} + 1, so S_k − k is a supermartingale started at 0 and the argument above (with ≤ in place of =) gives P(τ ≤ n batches) ≤ n / c. The statistic is at most the u-average of these S_k (each restart takes the minimum over members, which is at most the true member's value), so the bound holds for it. With several bookmakers, the alarm uses min_b M_t^b. Under "some book b* is calibrated", min_b M_t^b ≤ M_t^{b*} for every t, so the alarm comes no earlier than b*'s alarm and P(τ ≤ n) ≤ n / c again.
+
+**Against the per-match hull null** (`HullOnsetDetector`, `detect(per_match=True)`). Take f_t to be the numeraire factor of section 3b for one belief (event mode) or its batch factor (batch mode). Its conditional mean is at most 1 under every distribution in H_hull, so S_t = (S_{t−1} + 1) f_t has E[S_t | F_{t−1}] ≤ S_{t−1} + 1 and S_t − t is a supermartingale started at 0; so is the average over beliefs. The argument above gives P(τ ≤ n) ≤ n / c with no path to fix: the bookmaker may re-shade every match.
 
 ## 10. What is not claimed
 

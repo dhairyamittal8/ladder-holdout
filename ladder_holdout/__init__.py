@@ -1,4 +1,4 @@
-from .detect import BatchEdgeOnsetDetector, EdgeOnsetDetector, detect
+from .detect import BatchEdgeOnsetDetector, EdgeOnsetDetector, HullOnsetDetector, detect
 from .edgemap import edge_map
 from .eprocess import (
     BatchMarketEProcess,
@@ -61,6 +61,7 @@ __all__ = [
     "EdgeOnsetDetector",
     "detect",
     "HullEProcess",
+    "HullOnsetDetector",
     "numeraire",
     "kelly_fractions",
     "kelly_fractions_batch",

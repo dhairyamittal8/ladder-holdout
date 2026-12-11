@@ -155,3 +155,101 @@ def test_cli_referee_per_match(tmp_path, capsys):
     assert "free to change on every match" in capsys.readouterr().out
     assert main(["report", str(path), "--per-match", "--out", str(tmp_path / "r.html")]) == 0
     assert "changes its margin removal on every match" in (tmp_path / "r.html").read_text()
+
+
+def test_edge_map_per_match():
+    from ladder_holdout.edgemap import edge_map
+    true, y, mk = _world(n=900)
+    odds = 1 / (mk * 1.05)
+    em = edge_map(true, y, odds=odds, per_match=True, null=NullFamily.power())
+    assert em["per_match"] and any(r["certified"] for r in em["rows"])
+    # the bookmaker's own belief, re-shaded on every match: nothing certified
+    rng = np.random.default_rng(9)
+    theta = rng.uniform(0.95, 1.25, len(y))
+    pi = mk ** (1 / theta[:, None])
+    pi = pi / pi.sum(axis=1, keepdims=True) * 1.05
+    yb = np.array([rng.choice(3, p=m) for m in mk])
+    em0 = edge_map(mk, yb, odds=1 / pi, per_match=True, null=NullFamily.power(), batches=np.arange(len(y)) // 10)
+    assert not any(r["certified"] for r in em0["rows"])
+
+
+def test_hull_detector_is_the_sum_over_restarts():
+    from ladder_holdout.detect import HullOnsetDetector
+    from ladder_holdout.eprocess import devig
+    true, y, mk = _world(n=60)
+    odds = 1 / (mk * 1.05)
+    fam = NullFamily.power()
+    d = HullOnsetDetector(horizon=60, null=fam)
+    path = d.run(true, y, odds=odds)
+    Q, q_ref = np.maximum(fam.probs(odds), 1e-12), devig(odds, "multiplicative")
+    idx = np.arange(len(y))
+    logs = []
+    for lam in d.lambdas:
+        r = lam * true + (1 - lam) * q_ref
+        r /= r.sum(axis=1, keepdims=True)
+        logs.append(np.log(numeraire(r, Q)[idx, y]))
+    logs = np.array(logs)
+    for t in (0, 17, 59):
+        per_lam = [np.exp([logs[j, s:t + 1].sum() for s in range(t + 1)]).sum() for j in range(len(d.lambdas))]
+        assert path[t] == pytest.approx(math.log(np.mean(per_lam)), abs=1e-9)
+
+
+def test_detect_per_match_finds_a_late_edge_and_ignores_reshading():
+    from ladder_holdout.detect import detect
+    rng = np.random.default_rng(5)
+    n = 1500
+    true = rng.dirichlet([3, 2, 3], n)
+    mk = 0.4 * true + 0.6 * rng.dirichlet([3, 2, 3], n)
+    mk /= mk.sum(axis=1, keepdims=True)
+    model = mk.copy()
+    model[700:] = true[700:]  # the edge starts at event 700
+    theta = rng.uniform(0.95, 1.25, n)
+    pi = mk ** (1 / theta[:, None])
+    odds = 1 / (pi / pi.sum(axis=1, keepdims=True) * 1.05)
+    y_book = np.array([rng.choice(3, p=m) for m in mk])
+    quiet = detect(mk, y_book, odds=odds, null=NullFamily.power(), per_match=True)
+    assert not quiet["alarmed"] and quiet["null_scope"] == "per match"
+    y = np.array([rng.choice(3, p=t) for t in true])
+    y[:700] = [rng.choice(3, p=m) for m in mk[:700]]
+    hit = detect(model, y, odds={"a": odds, "b": odds * 0.995}, null=NullFamily.power(), per_match=True)
+    assert hit["alarmed"] and hit["alarm_at"] > 700 and hit["books"] == ["a", "b"]
+    hb = detect(model, y, odds=odds, null=NullFamily.power(), per_match=True, batches=np.arange(n) // 10)
+    assert hb["alarmed"] and hb["batches"] == 150 and "within 150 batches" in hb["guarantee"]
+
+
+def test_one_event_at_a_time_matches_run():
+    from ladder_holdout.eprocess import devig
+    true, y, mk = _world(n=40)
+    odds = 1 / (mk * 1.05)
+    fam = NullFamily.power()
+    whole = HullEProcess(null=fam).run(true, y, odds=odds)
+    step = HullEProcess(null=fam)
+    Q, q_ref = fam.probs(odds), devig(odds, "multiplicative")
+    for i in range(len(y)):
+        step._advance(true[i], y[i], Q[:, i], q_ref[i])
+    np.testing.assert_allclose(step.path, whole, atol=1e-9)
+
+
+def test_leaderboard_per_match():
+    from ladder_holdout.multiple import Leaderboard
+    rng = np.random.default_rng(11)
+    n = 1200
+    true = rng.dirichlet([3, 2, 3], n)
+    mk = 0.4 * true + 0.6 * rng.dirichlet([3, 2, 3], n)
+    mk /= mk.sum(axis=1, keepdims=True)
+    theta = rng.uniform(0.95, 1.25, n)
+    pi = mk ** (1 / theta[:, None])
+    odds = 1 / (pi / pi.sum(axis=1, keepdims=True) * 1.05)
+    y = np.array([rng.choice(3, p=t) for t in true])
+    for batch in (False, True):
+        board = Leaderboard(null=NullFamily.power(), per_match=True)
+        board.submit("truth")
+        board.submit("book")
+        for i in range(n):
+            board.event(int(y[i]), {"truth": true[i], "book": mk[i]}, odds=odds[i],
+                        batch=i // 10 if batch else None)
+        board.flush()
+        table = {r["model"]: r for r in board.table()}
+        assert table["truth"]["certified"] and not table["book"]["certified"]
+    with pytest.raises(ValueError, match="per_match"):
+        Leaderboard(per_match=True, max_changes=2)

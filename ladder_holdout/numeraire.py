@@ -132,15 +132,7 @@ class HullEProcess:
         if mode == "event":
             if self._log_w is None:
                 self._log_w = np.zeros(len(self.lambdas))
-            logs = np.empty((len(self.lambdas), len(y)))
-            for j, lam in enumerate(self.lambdas):
-                if lam == 0.0:
-                    logs[j] = 0.0  # the market's own price is in the hull: nothing to bet
-                    continue
-                r = np.maximum(lam * p + (1.0 - lam) * q_ref, 1e-12)
-                r /= r.sum(axis=1, keepdims=True)
-                with np.errstate(divide="ignore"):
-                    logs[j] = np.log(numeraire(r, Q)[idx, y])
+            logs = self._event_logs(p, y, Q, q_ref)
             cum = self._log_w[:, None] + np.cumsum(logs, axis=1)
             path = logsumexp(cum, axis=0) - math.log(len(self.lambdas))
             self._log_w = cum[:, -1].copy()
@@ -171,6 +163,37 @@ class HullEProcess:
         self.max_log_e = max(self.max_log_e, float(path.max()))
         self.path.extend(path.tolist())
         return np.asarray(self.path)
+
+    def _event_logs(self, p, y, Q, q_ref) -> np.ndarray:
+        """log E_t(y_t) for every belief lam p + (1 - lam) q_ref, shape (lambdas, n); all beliefs in one solve."""
+        n, L = len(y), len(self.lambdas)
+        live = self.lambdas > 0.0  # lam = 0 is the market's own price, inside the hull: nothing to bet
+        logs = np.zeros((L, n))
+        lam = self.lambdas[live][:, None, None]
+        if lam.size:
+            r = np.maximum(lam * p[None] + (1.0 - lam) * q_ref[None], 1e-12)
+            r = (r / r.sum(axis=2, keepdims=True)).reshape(-1, p.shape[1])
+            QQ = np.broadcast_to(Q[:, None], (Q.shape[0], lam.size, n, p.shape[1])).reshape(Q.shape[0], -1, p.shape[1])
+            E = numeraire(r, QQ).reshape(lam.size, n, p.shape[1])
+            with np.errstate(divide="ignore"):
+                logs[live] = np.log(E[:, np.arange(n), y])
+        return logs
+
+    def _advance(self, p, y: int, q_null, q_ref, period=None) -> float:
+        """One event from already-checked inputs (the Leaderboard's interface): q_null (G, K), q_ref (K,)."""
+        if self._mode not in (None, "event"):
+            raise ValueError("keep to one way of feeding events (with batches throughout, or without)")
+        self._mode = "event"
+        if self._log_w is None:
+            self._log_w = np.zeros(len(self.lambdas))
+        logs = self._event_logs(np.asarray(p, float)[None], np.array([int(y)]),
+                                np.maximum(np.asarray(q_null, float), 1e-12)[:, None], np.asarray(q_ref, float)[None])
+        self._log_w += logs[:, 0]
+        self.t += 1
+        self.log_e = float(logsumexp(self._log_w) - math.log(len(self.lambdas)))
+        self.max_log_e = max(self.max_log_e, self.log_e)
+        self.path.append(self.log_e)
+        return self.log_e
 
     @property
     def e_value(self) -> float:

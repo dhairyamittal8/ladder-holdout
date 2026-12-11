@@ -2,7 +2,7 @@
 
 **A referee for "my model beats the market" claims that cannot be fooled by peeking, by trying many models, by choosing how to strip the bookmaker's margin, or by quietly deleting the losses.**
 
-Version 0.4 adds an anytime-valid, tamper-evident proof-of-edge system on top of the original Ladder holdout oracle (still here, described in the second half). Everything is numpy-only, free, and tested (214 tests, CI on Python 3.10 and 3.12). Every validity claim is proved in [THEORY.md](THEORY.md).
+Version 0.4 adds an anytime-valid, tamper-evident proof-of-edge system on top of the original Ladder holdout oracle (still here, described in the second half). Everything is numpy-only, free, and tested (231 tests, CI on Python 3.10 and 3.12). Every validity claim is proved in [THEORY.md](THEORY.md).
 
 ## In plain English
 
@@ -10,7 +10,7 @@ People who build betting or forecasting models fool themselves in four standard 
 
 1. **Peeking.** They check the results every week and stop the first time it looks significant. A test that promises 5% false alarms then gives about 25% (measured below).
 2. **Trying many ideas.** They backtest 200 variants and report the best one. With no real edge anywhere, the best of 200 still "passes" a normal test a third of the time (32%, measured below).
-3. **Choosing the benchmark.** Bookmaker odds include a margin. There are several ways to remove it, and the simple one leaves a favourite-longshot bias in place. A "model" that only removes the margin better looks like an edge to a standard test 42% of the time, with zero real information (measured below), and if the bookmaker changes its bias between seasons, even a careful fixed margin removal is fooled 17% of the time.
+3. **Choosing the benchmark.** Bookmaker odds include a margin. There are several ways to remove it, and the simple one leaves a favourite-longshot bias in place. A "model" that only removes the margin better looks like an edge to a standard test 42% of the time, with zero real information (measured below), and if the bookmaker changes its bias between seasons, even a careful fixed margin removal is fooled 17% of the time (39% if it re-shades every match).
 4. **Editing the record.** They drop a bad month, or quietly change a forecast after the match.
 
 This project closes all four doors at once:
@@ -31,6 +31,7 @@ Every row is a world with **no real edge**, simulated so the truth is known; the
 | Checking every 20 matches and stopping at the first p < 0.05 | Diebold-Mariano | 24.8% | e-process, checked after every match | 0.0% |
 | A better margin removal passed off as information | Diebold-Mariano vs proportional de-vig | 42.4% | margin-robust null (a family of de-vig methods) | 0.0% |
 | The bookmaker's bias changes at 3 season starts | constant margin removal | 17.0% | switching null, at season starts | 0.0% |
+| The bookmaker re-shades every single match | constant margin removal | 39.0% | per-match hull null | 0.0% |
 | Best of 200 backtested ideas | Diebold-Mariano on the winner | 32.2% | commit the winner, e-process on fresh matches | 0.0% |
 | 150 models on one board | each tested at e ≥ 20 | 80.6% | e-LOND leaderboard | 6.0% (0.4% of certified) |
 | 22 slices of one record | t-test per slice | 29% | edge map (weighted e-BH) | 0% |
@@ -47,7 +48,7 @@ It does not find edges and it is not betting advice. Its job is to tell you chea
 
 ```bash
 pip install -e ".[dev]"
-pytest -q                                          # 214 tests
+pytest -q                                          # 231 tests
 python examples/tour.py                            # the v0.4 API in one page: referee, leaderboard, edge map, detector, books, closing line, every price
 python examples/proof_of_edge.py                   # lock forecasts and odds, settle, certify, then try 5 ways to cheat
 ladder-holdout verify examples/out/certificate.json --require-anchors
@@ -164,6 +165,20 @@ The three columns answer different questions, which is the point. A model *as no
 | Real model (noise 0.06), drifting book: share proven | 100% | 99.5% | 99.5% | 81.0% | **95.0%** | 14.5% |
 
 The first two rows are a trap the constant-θ null does not close: when the bias changes between seasons, any single θ misfits part of the record, and the bookmaker's own belief looks like an edge 17% of the time. Letting the null member switch (`MarketEProcess(max_changes=C)`, one Viterbi step per match over the members) brings that to zero, and the guarantee holds for every switching path at once. Switches cost power, because the adversary gets to place them in hindsight: three anywhere cost 19 points, ten cost 85. Allowing the switches only at season starts (`periods=season`) shrinks the adversary's choice from thousands of positions to a handful, and keeps 95% of the power. In these simulations it also produced no false alarms when the true changes fell mid-season, though that case is outside its guarantee. Choose C and the periods from how the book plausibly reprices, before looking. The Shin row is reassuring in the other direction: the power family already absorbs Shin-style shading here, so the union null (`NullFamily.robust()`) is cheap insurance rather than a necessity.
+
+### 2c. When the bookmaker re-shades every match
+
+`experiments/per_match_null.py`, 200 leagues of 4,560 matches (`results/per_match_null.json`). Section 2b lets the margin removal switch a few times. A bookmaker who sets its favourite-longshot tilt afresh for every fixture (per league, per kick-off slot, per how much money came in) needs a switch on every match, and allowing that many switches leaves almost no power. The per-match hull null (`referee(..., per_match=True)`, `--per-match`) asks a different question: is the model better than *every* margin removal in the family, and every mixture of them, *chosen separately for each match* with hindsight of the past? At each match it bets with the numeraire e-variable of the convex hull of the de-vig members (Larsson, Ramdas and Ruf), the bet that grows fastest when the model is right and has expected value at most 1 under every per-match choice. Proof in THEORY.md section 3b. Rejection rates at α = 0.05:
+
+| Scenario | power, constant θ | power, 3 switches at season starts | power, 10 switches anywhere | **per-match hull, power** | per-match hull, power + Shin |
+|---|---:|---:|---:|---:|---:|
+| No information; θ drawn afresh for every match (0.95 to 1.25) | 39.0% | 5.0% | 0.0% | **0.0%** | 0.0% |
+| No information; every match shaded by the power method or by Shin's, half and half | 15.0% | 0.5% | 0.0% | **0.0%** | 0.0% |
+| No information; θ changes at 3 season starts | 12.0% | 0.0% | 0.0% | **0.0%** | 0.0% |
+| Real model (noise 0.06), per-match book: share proven | 100% | 98.0% | 25.5% | **95.5%** | 94.5% |
+| Real model, book with one θ throughout: share proven | 99.0% | 94.0% | 13.0% | **92.5%** | 92.0% |
+
+A per-match bookmaker fools the constant-θ null 39% of the time, and even the season-switching null sits right at its 5% limit, because its assumption is broken. The hull null gives no false alarms in any world and keeps 95.5% of the power where allowing 10 switches keeps 25.5%. When the simple null was true all along, the insurance costs 6.5 points of power (99.0% to 92.5%). It is available everywhere the margin-robust null is: the referee, the edge map, the late-edge detector (`detect(..., per_match=True)`) and the leaderboard (`Leaderboard(per_match=True)`), with batches and several bookmakers. What it gives up by design: a model whose only "edge" is knowing the bookmaker's tilt on each match is not credited, because a re-shading explains it.
 
 ### 3. The garden of forking paths: an agent tries 200 ideas and reports the best
 
@@ -426,7 +441,7 @@ The pieces are established statistics, cited above. Closely related work: Choe a
 ## Limits
 
 - Validity assumes each forecast is fixed before its outcome and that, under the null, outcomes follow the market's fair price given the past. Results inside one matchday may move together; give a `batch` column and every test, the late-edge detector included, stays valid whatever that dependence is (section 3e). Without it the tests treat events as sequential in kick-off order, which can give too many false alarms when results on a day move together.
-- The margin-robust null covers the de-vig families you give it (power, Shin, or both), with one member for the whole record or, with `max_changes=C`, a member that may switch up to C times. A bias that drifts more often than that, or depends on the match in a way none of the families describes, is outside the null, and the test could then reject because of the bookmaker, not the model. Each allowed switch costs power (section 2b).
+- The margin-robust null covers the de-vig families you give it (power, Shin, or both), with one member for the whole record or, with `max_changes=C`, a member that may switch up to C times. With `per_match=True` the member, or any mixture of members, may change on every match (section 2c). A margin removal that none of the families, or their mixtures, describes is still outside the null, and the test could then reject because of the bookmaker, not the model. Each allowed switch costs power (section 2b); the per-match null costs a fixed amount instead (6.5 points in section 2c's simulation).
 - The profit test uses the quoted odds and ignores limits, stake caps, account restrictions and odds moving after the forecast. Real profit is harder than this test.
 - The exact confidence sequence for the accuracy gain is valid for any distribution but wide; the asymptotic one is tight but only valid as n grows. With rare large gains it can be far too narrow early (section 6), so the referee calls accuracy from it only when the gains pass Cochran's rule (`gain_asymptotic_cs_trusted`).
 - Odds supplied at settlement are written after the result. Lock the price in with `commit(..., odds=...)` (or the `odds_<k>` columns in a commit CSV) so it is hashed before the event, and verify with `--require-committed-prices`; otherwise check the odds against an outside archive.

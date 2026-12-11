@@ -210,7 +210,7 @@ class _ModelEvidence:
     def advance_batch(self, p, y, markets: dict, kind: str) -> None:
         """Several events settled together (one factor per bookmaker, valid under any dependence inside the batch)."""
         for b, m in markets.items():
-            self._proc(b, True).run(p, y, np.zeros(len(y)), **{kind: m})
+            self._proc(b, True).run(p, y, batches=np.zeros(len(y)), **{kind: m})
         self._settle(len(y))
 
     def _settle(self, n: int) -> None:
@@ -243,6 +243,9 @@ class Leaderboard:
     at a time with BatchMarketEProcess, so results that move together inside a batch cannot fake an edge. A batch is
     settled when the first event of the next batch arrives, or by flush(). All forecasts of a batch must be fixed
     before any of its results is known.
+
+    per_match=True gives every model a HullEProcess instead: the null lets the bookmaker pick any de-vig member, or
+    mixture of members, on every match (THEORY.md section 3b).
     """
 
     alpha: float = 0.05
@@ -251,10 +254,13 @@ class Leaderboard:
     gamma: object = None
     scope: str = "model"
     levels: int = 10
+    per_match: bool = False
 
     def __post_init__(self) -> None:
         if self.scope not in ("model", "board"):
             raise ValueError("scope must be 'model' or 'board'")
+        if self.per_match and self.max_changes:
+            raise ValueError("per_match already allows a change on every match; leave max_changes at 0")
         self.fdr = OnlineEFDR(self.alpha, self.gamma)
         self.names: list[str] = []
         self.procs: list[_ModelEvidence] = []
@@ -268,6 +274,9 @@ class Leaderboard:
         self._done_labels: set = set()
 
     def _make(self, batched: bool):
+        if self.per_match:
+            from .numeraire import HullEProcess
+            return HullEProcess(alpha=self.alpha, null=self.null)
         if batched:
             return BatchMarketEProcess(alpha=self.alpha, null=self.null)
         return MarketEProcess(alpha=self.alpha, null=self.null, max_changes=self.max_changes)
