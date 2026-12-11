@@ -80,7 +80,7 @@ information: YES (anytime p 0.0375, max e 26.7, model weight 0.84, null union wi
 
 Halving how right the model is cuts the evidence's growth per event to about a quarter (it is quadratic in the edge), so the record needed is about four times longer. Models are often overconfident, so the middle row is the safer plan. The planner assumes the stated truth; the referee's guarantees do not.
 
-From Python: `from ladder_holdout import referee, PrecommitLedger, verify_certificate, MarketEProcess, Leaderboard, e_bh, edge_map, EdgeOnsetDetector, html_report, plan`.
+From Python: `from ladder_holdout import referee, PrecommitLedger, verify_certificate, MarketEProcess, CalibrationEProcess, Leaderboard, e_bh, edge_map, EdgeOnsetDetector, html_report, plan`. The command line also runs as `python -m ladder_holdout`.
 
 **Keeping a real ledger.** The ledger lives in two files: a public chain you can publish at any time and a private secrets file holding forecasts that are not revealed yet.
 
