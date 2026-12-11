@@ -60,6 +60,10 @@ def referee(model, outcomes, odds=None, market_probs=None, alpha: float = 0.05, 
     which costs much less power than allowing them anywhere. Labels must come from the calendar, not the results.
     `paths=True` adds out["paths"]: the log e-value after every event for the information and profit tests.
     `labels` (one name per outcome, e.g. ["home", "draw", "away"]) names the outcome the calibration line flags.
+    `odds` may also be a dict {bookmaker: (n, K) odds}. The model then has to beat every bookmaker (the information
+    evidence is the running minimum over books, each with the full de-vig family; accuracy is checked against every
+    member of every book), and the profit test bets at the best price across the books (line shopping). The first
+    bookmaker is the reference for the averages.
     `batches` (one label per row, for example the matchday or the kick-off date; a batch's rows consecutive) settles
     the events of a batch together, so every test stays valid however the results of one batch depend on each other
     (a common shock, weather, a refereeing directive). The information, profit and calibration tests then use one
@@ -89,7 +93,21 @@ def referee(model, outcomes, odds=None, market_probs=None, alpha: float = 0.05, 
     if null not in families:
         raise ValueError(f"unknown null {null!r}; choose one of {sorted(families)}")
     p = p / p.sum(axis=1, keepdims=True)
-    if odds is not None:
+    book_odds = None
+    if isinstance(odds, dict):
+        if not odds:
+            raise ValueError("odds by bookmaker must name at least one bookmaker")
+        book_odds = {str(b): np.asarray(v, dtype=float) for b, v in odds.items()}
+        for b, v in book_odds.items():
+            if v.shape != p.shape or not np.isfinite(v).all() or (v <= 1).any():
+                raise ValueError(f"odds for {b} must be (n, K) decimal odds above 1, like the model")
+        if len(book_odds) == 1:
+            odds, book_odds = next(iter(book_odds.values())), None
+    if book_odds is not None:
+        o = next(iter(book_odds.values()))  # the first bookmaker is the reference for the averages below
+        q = devig(o, "multiplicative")
+        fam = families[null]()
+    elif odds is not None:
         o = np.asarray(odds, dtype=float)
         q = devig(o, "multiplicative")
         fam = families[null]()
@@ -104,23 +122,56 @@ def referee(model, outcomes, odds=None, market_probs=None, alpha: float = 0.05, 
 
     if batches is not None:
         out["batches"] = len(starts)
-        ep = BatchMarketEProcess(alpha=alpha, null=fam)
-        if o is not None:
-            ep.run(p, y, batches, odds=o)
+
+    def information(o_b):
+        if batches is not None:
+            e = BatchMarketEProcess(alpha=alpha, null=fam)
+            if o_b is not None:
+                e.run(p, y, batches, odds=o_b)
+            else:
+                e.run(p, y, batches, market_probs=q)
         else:
-            ep.run(p, y, batches, market_probs=q)
+            e = MarketEProcess(alpha=alpha, null=fam, max_changes=max_changes if o_b is not None else 0)
+            if o_b is not None:
+                e.run(p, y, odds=o_b, periods=periods if max_changes else None)
+            else:
+                e.run(p, y, market_probs=q)
+        return e
+
+    if book_odds is None:
+        ep = information(o)
+        info_path = np.asarray(ep.path)
+        out["information"] = ep.summary()
     else:
-        ep = MarketEProcess(alpha=alpha, null=fam, max_changes=max_changes if o is not None else 0)
-        if o is not None:
-            ep.run(p, y, odds=o, periods=periods if max_changes else None)
-        else:
-            ep.run(p, y, market_probs=q)
-    out["information"] = ep.summary()
+        # Beat every bookmaker: each book's e-process is a test martingale if that book (one of its de-vig members)
+        # is calibrated, so the running minimum over books is bounded by the true book's and Ville's bound holds for
+        # the null "at least one of these bookmakers is calibrated".
+        eps = {b: information(v) for b, v in book_odds.items()}
+        book_paths = np.vstack([np.asarray(e.path) for e in eps.values()])
+        info_path = book_paths.min(axis=0)
+        hard = list(eps)[int(np.argmin(book_paths.max(axis=1)))]
+        info = eps[hard].summary()
+        info.update({"log_e": float(info_path[-1]), "max_log_e": float(info_path.max()),
+                     "anytime_p": min(1.0, math.exp(-float(info_path.max()))),
+                     "rejected_at_alpha": bool(info_path.max() >= math.log(1 / alpha)),
+                     "books": {b: float(e.max_log_e) for b, e in eps.items()}, "hardest_book": hard})
+        info.pop("lambda_posterior_mean", None)
+        out["information"] = info
 
     if o is not None:
         kw = KellyWealthEProcess(alpha=alpha)
-        kw.run(p, y, o, batches=batches)
-        out["profit"] = kw.summary()
+        if book_odds is None:
+            kw.run(p, y, o, batches=batches)
+            out["profit"] = kw.summary()
+        else:
+            # Line shopping: bet each outcome with whichever bookmaker pays most. The null "no outcome has positive
+            # value at the best price on offer" keeps every bettor's wealth a supermartingale.
+            best = np.max(np.stack(list(book_odds.values())), axis=0)
+            kw.run(p, y, best, batches=batches)
+            out["profit"] = kw.summary() | {
+                "line_shopping": True,
+                "arbitrage_events": int(((1.0 / best).sum(axis=1) < 1.0).sum()),
+                "note_books": "at the best price across the bookmakers for each outcome"}
     else:
         out["profit"] = None
 
@@ -158,11 +209,11 @@ def referee(model, outcomes, odds=None, market_probs=None, alpha: float = 0.05, 
         out["accuracy"]["batch_note"] = ("the intervals cover the average over batches of each batch's mean gain"
                                          " (equal to the per-event mean when batches are the same size)")
 
-    if o is not None and len(fam.params) > 1:
+    if o is not None and (len(fam.params) > 1 or book_odds is not None):
         # Accuracy against every de-vig member at once (intersection-union test): "the model beats every member"
         # is false only if some fixed member is at least as good, and that member's own (1 - alpha) lower bound is
         # then <= 0 with probability >= 1 - alpha. So the smallest lower bound needs no multiplicity correction.
-        qf = fam.probs(o)  # (G, n, K)
+        qf = np.concatenate([fam.probs(v) for v in (book_odds or {"": o}).values()])  # (G * books, n, K)
         ll_f = -np.log(np.clip(qf[:, np.arange(n), y], clip_p, 1.0))  # (G, n)
         g = ll_f - ll_model[None, :]
         gb = by_batch(g)
@@ -170,10 +221,11 @@ def referee(model, outcomes, odds=None, market_probs=None, alpha: float = 0.05, 
         arows = [asymptotic_cs(row, alpha=alpha) for row in gb]
         alow = np.array([a["interval"][0] for a in arows])
         hard = int(np.argmin(g.mean(axis=1)))
+        names = [(b, *m) if book_odds else m for b in (book_odds or [None]) for m in fam.members()]
         out["accuracy"]["vs_every_devig"] = {
-            "members": len(fam.params),
+            "members": len(names),
             "smallest_gain": float(g.mean(axis=1).min()),
-            "hardest_member": fam.members()[hard],
+            "hardest_member": names[hard],
             "lower_exact": float(exact[:, 0].min()),
             "lower_asymptotic": float(alow.min()),
             "asymptotic_trusted": all(a["clt_ok"] for a in arows),
@@ -195,9 +247,14 @@ def referee(model, outcomes, odds=None, market_probs=None, alpha: float = 0.05, 
 
     out["reliability_brier"] = {"model": corp(p), "market": corp(q)}
     if paths:
-        out["paths"] = {"information": list(ep.path), "profit": list(kw.path) if o is not None else None}
+        out["paths"] = {"information": info_path.tolist(), "profit": list(kw.path) if o is not None else None}
     out["verdict"] = _verdict(out)
     return out
+
+
+def _p(x: float) -> str:
+    """An anytime p-value for print: one below the smallest float reads as a bound, not as 0."""
+    return f"{x:.3g}" if x > 0 else "below 1e-300"
 
 
 def _verdict(r: dict) -> str:
@@ -205,14 +262,22 @@ def _verdict(r: dict) -> str:
     info, prof, acc = r["information"], r["profit"], r["accuracy"]
     lines = []
     lines.append(("information: YES" if info["rejected_at_alpha"] else "information: not shown")
-                 + f" (anytime p {info['anytime_p']:.3g}, max e {math.exp(min(info['max_log_e'], 700)):.3g},"
+                 + f" (anytime p {_p(info['anytime_p'])}, max e {math.exp(min(info['max_log_e'], 700)):.3g},"
                    + (f" model weight {info['lambda_posterior_mean']:.2f}," if "lambda_posterior_mean" in info else "")
                    + f" null {info['null_method']}"
                    + (f" with up to {info['null_max_changes']} switches" if info.get("null_max_changes") else "")
-                   + (f", settled by {info['batches']} batches" if "batches" in info else "") + ")")
+                   + (f", settled by {info['batches']} batches" if "batches" in info else "")
+                   + (f", against each of {len(info['books'])} bookmakers, hardest {info['hardest_book']}"
+                      if "books" in info else "") + ")")
     if prof is not None:
+        where = "at the real odds, margin included"
+        if prof.get("line_shopping"):
+            where = f"at the best price across {len(info.get('books', {})) or 'several'} bookmakers, margins included"
+            if prof["arbitrage_events"]:
+                where += (f"; on {prof['arbitrage_events']} events the best prices together guaranteed a profit,"
+                          " so this answer can come from those alone")
         lines.append(("profit: YES" if prof["rejected_at_alpha"] else "profit: not shown")
-                     + f" (anytime p {prof['anytime_p']:.3g} at the real odds, margin included)")
+                     + f" (anytime p {_p(prof['anytime_p'])} {where})")
     lo, hi = acc["gain_cs_log_loss"]
     alo, ahi = acc["gain_asymptotic_cs_log_loss"]
     fam = acc.get("vs_every_devig")
@@ -223,7 +288,7 @@ def _verdict(r: dict) -> str:
     elif (alo > 0 or ahi < 0) and not acc.get("gain_asymptotic_cs_trusted", True):
         word = ("accuracy: undecided (the asymptotic CS leans " + ("model" if alo > 0 else "market")
                 + f", but the gains are too skewed to trust it yet: skewness {acc['gain_skewness']:.1f} needs"
-                  f" {max(100, math.ceil(25 * acc['gain_skewness'] ** 2))} events)")
+                  f" {max(100, math.ceil(25 * acc['gain_skewness'] ** 2))} {'batches' if 'batches' in r else 'events'})")
     elif alo > 0:
         word = "accuracy: model better (asymptotic CS only)"
     elif ahi < 0:
@@ -238,7 +303,7 @@ def _verdict(r: dict) -> str:
     cal = r.get("calibration")
     calline = None
     if cal is not None:
-        calline = (f"calibration: {cal['verdict']} (anytime p {cal['anytime_p']:.3g};"
+        calline = (f"calibration: {cal['verdict']} (anytime p {_p(cal['anytime_p'])};"
                    f" the record supports tempering by {cal['beta_posterior_mean']:.2f})")
         flag = cal.get("outcome_flag")
         if flag is not None:
@@ -247,7 +312,8 @@ def _verdict(r: dict) -> str:
     lines.append(f"{word} (log-loss gain {acc['gain_log_loss']:+.5f}; {100 * (1 - a):.0f}% anytime CS exact [{lo:+.4f}, {hi:+.4f}],"
                  f" asymptotic [{alo:+.4f}, {ahi:+.4f}])")
     if fam is not None:
-        lines.append(f"  against every one of {fam['members']} de-vig members: lower bound exact {fam['lower_exact']:+.4f},"
+        across = f" across {len(info['books'])} bookmakers" if "books" in info else ""
+        lines.append(f"  against every one of {fam['members']} de-vig members{across}: lower bound exact {fam['lower_exact']:+.4f},"
                      f" asymptotic {fam['lower_asymptotic']:+.4f}")
     if calline:
         lines.append(calline)

@@ -107,6 +107,24 @@ inside a batch is allowed; the interval then covers the average over batches of 
 The edge map in batch mode runs `BatchMarketEProcess` inside each segment on that segment's part of each batch,
 which is still a batch of events with the null's marginals. The late-edge detector stays event by event.
 
+## 5d. Several bookmakers (`referee(odds={book: odds, ...})`)
+
+Null: at least one of the bookmakers b = 1..B is calibrated, in the sense of section 2 (one member of its de-vig
+family gives the outcome probabilities given the past). Let E^b_t be book b's e-process of section 2 (or 5c in batch
+mode) and E_t = min_b E^b_t.
+
+**Claim.** P(sup_t E_t ≥ 1/α) ≤ α under that null.
+
+**Proof.** If book b* is calibrated, E^{b*}_t is at most a test martingale (section 2), and E_t ≤ E^{b*}_t at every
+t, so {sup_t E_t ≥ 1/α} ⊆ {sup_t E^{b*}_t ≥ 1/α}, which has probability at most α by Ville's inequality. ∎
+
+The accuracy lower bound against every member of every book is the intersection-union argument of section 5 over
+the larger set of members. The profit test bets at o_k = max_b o^b_k; its null, "no outcome has positive expected
+value at the best price on offer", keeps every bettor's wealth a supermartingale as in section 4. When Σ_k 1/o_k < 1
+on an event that null is impossible (the prices together guarantee a profit), and the referee counts such events.
+In the edge map each segment's e-value is the minimum over books, an e-value for "at least one book is calibrated on
+this segment" by the same argument at the fixed final time.
+
 ## 6. Many models at once: false discovery rate
 
 A board receives models j = 1, 2, ... over time, each with its own null H_j and evidence. R is the number of certified models and V the number of certified true nulls; FDR = E[V / max(R, 1)].

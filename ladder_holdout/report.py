@@ -22,7 +22,7 @@ import numpy as np
 from .detect import EdgeOnsetDetector
 from .edgemap import edge_map
 from .eprocess import NullFamily
-from .referee import referee
+from .referee import _p, referee
 
 _FAMILIES = {"point": NullFamily.point, "power": NullFamily.power, "shin": NullFamily.shin, "robust": NullFamily.robust}
 
@@ -148,13 +148,19 @@ def html_report(model, outcomes, odds=None, market_probs=None, *, title: str = "
         raise ValueError(f"unknown null {null!r}; choose one of {sorted(_FAMILIES)}")
     p = np.asarray(model, float)
     y = np.asarray(outcomes, int)
-    mk = {"odds": np.asarray(odds, float)} if odds is not None else {"market_probs": np.asarray(market_probs, float)}
+    if isinstance(odds, dict):
+        mk = {"odds": {str(b): np.asarray(v, float) for b, v in odds.items()}}
+    else:
+        mk = {"odds": np.asarray(odds, float)} if odds is not None else {"market_probs": np.asarray(market_probs, float)}
+    first = mk
+    if isinstance(mk.get("odds"), dict):
+        first = {"odds": next(iter(mk["odds"].values()))}  # the late-edge detector uses the first bookmaker
     r = referee(p, y, alpha=alpha, null=null, max_changes=max_changes, periods=periods, paths=True,
                 labels=labels, batches=batches, **mk)
     fam = _FAMILIES[null]() if odds is not None else NullFamily.point()
     em = edge_map(p, y, alpha=alpha, null=fam, periods=periods, batches=batches, **mk)
     det = EdgeOnsetDetector(alpha=alpha, horizon=len(y), null=fam, window=2000 if len(fam.params) > 1 else None)
-    det.run(p, y, **mk)
+    det.run(p, y, **first)
     ds = det.summary()
     n = len(y)
 
@@ -169,15 +175,22 @@ def html_report(model, outcomes, odds=None, market_probs=None, *, title: str = "
                 "shin": "every Shin de-vig of the odds", "robust": "every power and Shin de-vig of the odds"}[null]
     if odds is None:
         null_txt = "the market's price"
+    books = info.get("books")
+    if books:
+        null_txt += (f" for each of {len(books)} bookmakers ({', '.join(html.escape(b) for b in books)}), so it has to beat"
+                     f" all of them; the hardest was {html.escape(info['hardest_book'])}")
     cards = [
         _card("Does the model know something the market does not?", info["rejected_at_alpha"], "Yes, shown", "Not shown",
-              f"Evidence peaked at e = {_fmt_e(info['max_log_e'])} (anytime p = {info['anytime_p']:.3g}) against {null_txt}"
+              f"Evidence peaked at e = {_fmt_e(info['max_log_e'])} (anytime p = {_p(info['anytime_p'])}) against {null_txt}"
               + (f", allowing {max_changes} changes" if max_changes else "") + "."),
     ]
     if prof is not None:
         cards.append(_card("Could it make money at these odds, margin included?", prof["rejected_at_alpha"], "Yes, shown",
-                           "Not shown", f"Best evidence e = {_fmt_e(prof['max_log_e'])} (anytime p = {prof['anytime_p']:.3g}) "
-                           "for a Kelly bettor at the quoted prices."))
+                           "Not shown", f"Best evidence e = {_fmt_e(prof['max_log_e'])} (anytime p = {_p(prof['anytime_p'])}) "
+                           + ("for a Kelly bettor taking the best price across the bookmakers."
+                              + (f" On {prof['arbitrage_events']} events those best prices together guaranteed a profit,"
+                                 " so this answer can come from those alone." if prof["arbitrage_events"] else "")
+                              if prof.get("line_shopping") else "for a Kelly bettor at the quoted prices.")))
     acc_detail = (f"Average log-loss gain {acc['gain_log_loss']:+.4f} per event. {100 * (1 - alpha):.0f}% interval, valid at "
                   f"every moment: [{lo:+.4f}, {hi:+.4f}]; large-sample: [{alo:+.4f}, {ahi:+.4f}]"
                   + ("" if acc.get("gain_asymptotic_cs_trusted", True) else
@@ -191,7 +204,7 @@ def html_report(model, outcomes, odds=None, market_probs=None, *, title: str = "
     cal = r["calibration"]
     flag = cal.get("outcome_flag")
     cal_detail = (f"Evidence that the model's own probabilities are off peaked at e = {_fmt_e(cal['max_log_e'])} "
-                  f"(anytime p = {cal['anytime_p']:.3g}).")
+                  f"(anytime p = {_p(cal['anytime_p'])}).")
     if flag is None or abs(cal["beta_posterior_mean"] - 1) >= 0.05:
         cal_detail += (f" The record supports raising them to the power {cal['beta_posterior_mean']:.2f} and"
                        f" renormalising (below 1 flattens them).")
@@ -224,6 +237,8 @@ def html_report(model, outcomes, odds=None, market_probs=None, *, title: str = "
     else:
         det_txt = "No late-starting edge was detected."
     det_txt += f" Guarantee: {html.escape(ds['guarantee'])}."
+    if books:
+        det_txt += f" The detector uses the first bookmaker's prices ({html.escape(next(iter(books)))})."
     if batches is not None:
         det_txt += (" The detector reads one event at a time, so unlike the tests above it assumes the results inside"
                     " a batch do not move together.")
@@ -274,10 +289,10 @@ match up to noise. This table only describes; the test is the card above.</p>
 <th style="text-align:right">happened</th></tr></thead><tbody>{''.join(rel_rows)}</tbody></table>
 <h2>All numbers</h2>
 <table><tbody>
-<tr><td>information: final e, max e, anytime p</td><td class=n>{_fmt_e(info['log_e'])}, {_fmt_e(info['max_log_e'])}, {info['anytime_p']:.3g}</td></tr>
+<tr><td>information: final e, max e, anytime p</td><td class=n>{_fmt_e(info['log_e'])}, {_fmt_e(info['max_log_e'])}, {_p(info['anytime_p'])}</td></tr>
 {f"<tr><td>information: weight on the model inside the best bettor</td><td class=n>{info['lambda_posterior_mean']:.2f}</td></tr>" if "lambda_posterior_mean" in info else ""}
-{f"<tr><td>profit: final e, max e, anytime p</td><td class=n>{_fmt_e(prof['log_e'])}, {_fmt_e(prof['max_log_e'])}, {prof['anytime_p']:.3g}</td></tr>" if prof else ""}
-<tr><td>calibration: max e, anytime p, tempering the record supports</td><td class=n>{_fmt_e(cal['max_log_e'])}, {cal['anytime_p']:.3g}, {cal['beta_posterior_mean']:.2f}</td></tr>
+{f"<tr><td>profit: final e, max e, anytime p</td><td class=n>{_fmt_e(prof['log_e'])}, {_fmt_e(prof['max_log_e'])}, {_p(prof['anytime_p'])}</td></tr>" if prof else ""}
+<tr><td>calibration: max e, anytime p, tempering the record supports</td><td class=n>{_fmt_e(cal['max_log_e'])}, {_p(cal['anytime_p'])}, {cal['beta_posterior_mean']:.2f}</td></tr>
 <tr><td>mean log loss: model, market</td><td class=n>{acc['mean_log_loss_model']:.4f}, {acc['mean_log_loss_market']:.4f}</td></tr>
 <tr><td>Diebold-Mariano p (fixed-sample, for comparison only)</td><td class=n>{acc['dm_p_two_sided']:.3g}</td></tr>
 <tr><td>late-edge detector: alarm at, onset estimate</td><td class=n>{ds['alarm_at'] or '-'}, {ds['onset_estimate'] or '-'}</td></tr>

@@ -92,14 +92,23 @@ def _load_referee(path: str, need_outcome: bool = True):
     if len(sfx) < 2 or (need_outcome and "outcome" not in cols):
         raise SystemExit("need an `outcome` column and at least two `model_<k>` columns (optional `period`, e.g. the"
                          " season, and `batch`, e.g. the matchday)")
+    books = [c[len("odds_"):-len(sfx[0]) - 1] for c in cols
+             if c.startswith("odds_") and c.endswith("_" + sfx[0]) and c != f"odds_{sfx[0]}"]
+    books = [b for b in books if b and all(f"odds_{b}_{k}" in cols for k in sfx)]
     if all(f"odds_{k}" in cols for k in sfx):
         mk, kw = "odds_", "odds"
     elif all(f"market_{k}" in cols for k in sfx):
         mk, kw = "market_", "market_probs"
+    elif books:
+        mk, kw = None, "odds"
     else:
-        raise SystemExit(f"need odds_<k> or market_<k> columns for every model suffix {sfx}")
+        raise SystemExit(f"need odds_<k> or market_<k> columns for every model suffix {sfx}"
+                         " (or odds_<bookmaker>_<k> for one or more bookmakers)")
     p = np.array([[float(r[f"model_{k}"]) for k in sfx] for r in rows])
-    m = np.array([[float(r[mk + k]) for k in sfx] for r in rows])
+    if mk is None:
+        m = {b: np.array([[float(r[f"odds_{b}_{k}"]) for k in sfx] for r in rows]) for b in books}
+    else:
+        m = np.array([[float(r[mk + k]) for k in sfx] for r in rows])
     y = np.array([int(r["outcome"]) for r in rows]) if "outcome" in cols else None
     out = {kw: m}
     if "period" in cols:
@@ -178,6 +187,8 @@ def run_detect(path: str, null: str = "point", alpha: float = 0.05, horizon: int
     p, y, market = _load_referee(path)
     market.pop("periods", None)
     market.pop("batches", None)  # the detector settles one event at a time
+    if isinstance(market.get("odds"), dict):
+        market["odds"] = next(iter(market["odds"].values()))  # the first bookmaker
     fam = {"point": NullFamily.point, "power": NullFamily.power, "shin": NullFamily.shin, "robust": NullFamily.robust}[null]()
     if window is None and len(fam.params) > 1:
         window = 2000  # bounds time and memory for a composite null; still valid
@@ -382,6 +393,8 @@ def _main(argv=None) -> int:
         p, _, market = _load_referee(a.csv, need_outcome=False)
         market.pop("periods", None)
         market.pop("batches", None)
+        if isinstance(market.get("odds"), dict):
+            market["odds"] = next(iter(market["odds"].values()))  # plan against the first bookmaker
         r = plan(p, alpha=a.alpha, null=a.null, max_changes=a.max_changes, horizon=a.horizon, sims=a.sims,
                  strengths=[float(x) for x in a.strengths.split(",")], **market)
         print(f"plan for {r['horizon']} events ({r['events_given']} given), bar e = {1 / a.alpha:g}, null {r['null']},"

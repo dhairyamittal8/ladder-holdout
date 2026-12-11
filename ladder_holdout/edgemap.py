@@ -67,6 +67,8 @@ def edge_map(model, outcomes, odds=None, market_probs=None, segments=None, alpha
     all_weight: share of the error budget given to the whole-record row "all" (if present); the rest is split
     equally between the other segments. The default 0.5 keeps the overall test within a factor 2 of running it
     alone, so slicing never hides an edge that the whole record shows.
+    odds may be a dict {bookmaker: (n, K) odds}: each segment's e-value is then the smallest over the books (the
+    segment's null is "at least one bookmaker is calibrated on it"), and segments use the first book's prices.
     batches: one label per event (e.g. the matchday). Each segment's test then settles a batch's matches of that
     segment together (BatchMarketEProcess), valid however results inside a batch depend on each other.
     """
@@ -83,6 +85,12 @@ def edge_map(model, outcomes, odds=None, market_probs=None, segments=None, alpha
     p = p / p.sum(axis=1, keepdims=True)
     if odds is None and null is not None and len(null.params) > 1:
         raise ValueError("a null family needs odds; with market_probs the given probabilities are the null")
+    books = None
+    if isinstance(odds, dict):
+        books = [np.asarray(v, dtype=float) for v in odds.values()]
+        odds = books[0]  # segments are built from the first bookmaker's prices
+        if len(books) == 1:
+            books = None
     if odds is not None:
         o = np.asarray(odds, dtype=float)
         q = devig(o, "multiplicative")
@@ -110,15 +118,19 @@ def edge_map(model, outcomes, odds=None, market_probs=None, segments=None, alpha
             gain = np.log(np.clip(p[idx, y[idx]], 1e-12, 1)) - np.log(np.clip(q[idx, y[idx]], 1e-12, 1))
             row["log_loss_gain"] = float(gain.mean())
         if row["tested"]:
-            mk = {"odds": o[mask]} if o is not None else {"market_probs": q[mask]}
-            if batches is not None:
-                e = BatchMarketEProcess(alpha=alpha, null=fam)
-                e.run(p[mask], y[mask], batches[mask], **mk)
-            else:
-                e = MarketEProcess(alpha=alpha, null=fam)
-                e.run(p[mask], y[mask], **mk)
-                row["model_weight"] = e.lam_mean
-            row["e_value"] = float(np.exp(min(e.log_e, 700.0)))
+            log_e = []
+            for ob in (books or [o]):  # with several bookmakers: the smallest e-value, one per book
+                mk = {"odds": ob[mask]} if ob is not None else {"market_probs": q[mask]}
+                if batches is not None:
+                    e = BatchMarketEProcess(alpha=alpha, null=fam)
+                    e.run(p[mask], y[mask], batches[mask], **mk)
+                else:
+                    e = MarketEProcess(alpha=alpha, null=fam)
+                    e.run(p[mask], y[mask], **mk)
+                    if books is None:
+                        row["model_weight"] = e.lam_mean
+                log_e.append(e.log_e)
+            row["e_value"] = float(np.exp(min(min(log_e), 700.0)))
         rows.append(row)
     names_ = [r["segment"] for r in rows]
     w = np.ones(len(rows))
@@ -130,4 +142,5 @@ def edge_map(model, outcomes, odds=None, market_probs=None, segments=None, alpha
         r["certified"] = bool(c)
     rows.sort(key=lambda r: (not r["certified"], -r["e_value"]))
     return {"alpha": alpha, "segments": len(rows), "null_method": fam.method, "null_size": len(fam.params),
-            "all_weight": all_weight, "batched": batches is not None, "rows": rows}
+            "all_weight": all_weight, "batched": batches is not None,
+            "books": len(books) if books else 1, "rows": rows}

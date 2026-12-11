@@ -1,0 +1,84 @@
+"""Several bookmakers at once: the model has to beat every one, and profit is tested at the best price."""
+
+import numpy as np
+import pytest
+
+from ladder_holdout.edgemap import edge_map
+from ladder_holdout.referee import referee
+
+
+def _world(n=900, seed=0):
+    rng = np.random.default_rng(seed)
+    truth = rng.dirichlet([5, 3, 4], size=n)
+    y = np.array([rng.choice(3, p=r) for r in truth])
+
+    def book(noise, margin):
+        q = np.exp(np.log(truth) + rng.normal(0, noise, truth.shape))
+        q /= q.sum(axis=1, keepdims=True)
+        return 1.0 / (q * margin)
+
+    return truth, y, book(0.05, 1.03), book(0.3, 1.07)
+
+
+def test_copying_the_sharp_book_beats_the_soft_one_but_not_the_market():
+    truth, y, sharp, soft = _world()
+    copy = 1.0 / sharp
+    copy /= copy.sum(axis=1, keepdims=True)
+    alone = referee(copy, y, odds=soft)
+    both = referee(copy, y, odds={"sharp": sharp, "soft": soft})
+    assert alone["information"]["rejected_at_alpha"]
+    assert not both["information"]["rejected_at_alpha"]
+    assert both["information"]["hardest_book"] == "sharp"
+    assert both["information"]["max_log_e"] <= min(both["information"]["books"].values()) + 1e-12
+    one = referee(copy, y, odds={"sharp": sharp})
+    plain = referee(copy, y, odds=sharp)
+    assert one["information"]["max_log_e"] == pytest.approx(plain["information"]["max_log_e"])
+
+
+def test_evidence_is_the_running_minimum_over_books():
+    truth, y, sharp, soft = _world(seed=1)
+    r = referee(truth, y, odds={"a": sharp, "b": soft}, paths=True)
+    a = referee(truth, y, odds=sharp, paths=True)["paths"]["information"]
+    b = referee(truth, y, odds=soft, paths=True)["paths"]["information"]
+    assert np.allclose(r["paths"]["information"], np.minimum(a, b))
+    assert "against each of 2 bookmakers" in r["verdict"]
+    assert r["accuracy"]["vs_every_devig"]["members"] == 2 * 41
+
+
+def test_profit_uses_the_best_price_and_flags_arbitrage():
+    truth, y, sharp, soft = _world(seed=2)
+    r = referee(truth, y, odds={"a": sharp, "b": soft})
+    best = np.maximum(sharp, soft)
+    assert r["profit"]["line_shopping"]
+    assert r["profit"]["arbitrage_events"] == int(((1 / best).sum(axis=1) < 1).sum())
+    if r["profit"]["arbitrage_events"]:
+        assert "guaranteed a profit" in r["verdict"]
+    with pytest.raises(ValueError, match="odds for b"):
+        referee(truth, y, odds={"a": sharp, "b": soft[:10]})
+
+
+def test_edge_map_takes_the_smallest_e_value_per_segment():
+    truth, y, sharp, soft = _world(seed=3)
+    copy = 1.0 / sharp
+    copy /= copy.sum(axis=1, keepdims=True)
+    m = edge_map(copy, y, odds={"sharp": sharp, "soft": soft})
+    assert m["books"] == 2
+    assert not any(r["certified"] for r in m["rows"])
+    assert any(r["certified"] for r in edge_map(copy, y, odds=soft)["rows"])
+
+
+def test_cli_reads_one_column_set_per_bookmaker(tmp_path, capsys):
+    from ladder_holdout.cli import main
+
+    truth, y, sharp, soft = _world(n=300, seed=4)
+    lines = ["outcome,model_h,model_d,model_a,odds_pin_h,odds_pin_d,odds_pin_a,odds_b365_h,odds_b365_d,odds_b365_a"]
+    for i in range(len(y)):
+        lines.append(f"{y[i]}," + ",".join(f"{v:.6f}" for v in [*truth[i], *sharp[i], *soft[i]]))
+    path = tmp_path / "books.csv"
+    path.write_text("\n".join(lines) + "\n")
+    assert main(["referee", str(path)]) == 0
+    assert "against each of 2 bookmakers" in capsys.readouterr().out
+    assert main(["report", str(path), "--out", str(tmp_path / "r.html")]) == 0
+    assert "for each of 2 bookmakers (pin, b365)" in (tmp_path / "r.html").read_text()
+    for cmd in ("edgemap", "detect"):
+        assert main([cmd, str(path)]) == 0
