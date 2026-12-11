@@ -1,0 +1,252 @@
+"""Proof-of-edge ledger: forecasts are locked in before each event, then scored by an anytime-valid test.
+
+Why this exists. The usual way to fool yourself (or an investor) is not one bad test, it is the garden of forking
+paths: rerun the backtest, tweak a feature, drop the bad month, try another way of removing the bookmaker's margin,
+report the best. The ledger makes those moves either impossible or visible:
+
+1. commit(): before an event starts, the forecaster publishes only a SHA-256 digest of (event id, probabilities,
+   random nonce). Nothing about the forecast leaks, but it can no longer be changed.
+2. settle(): after the event, the probabilities and nonce are revealed together with the market odds and the
+   outcome. The ledger checks the digest and the timing and feeds the event to MarketEProcess and BettingCS.
+3. Every entry is hash-chained. certificate() exports the whole chain; verify_certificate() recomputes everything
+   from scratch (digests, timing, canonical ordering, missing settlements, the e-value and the interval) with no
+   trust in the producer's numbers.
+
+Because each forecast is fixed before its outcome exists, the forecaster may switch models, retrain or tune as
+often as they like: the product of per-event likelihood ratios is still a test martingale, so the evidence
+cannot be p-hacked by adaptivity. The forecaster cannot drop losing events either: a commitment without a
+settlement fails verification once its event is over.
+
+What the ledger cannot prove on its own: that a commitment really existed at its claimed time. Publish
+`anchor()` heads somewhere with an independent clock (a pushed git commit, a timestamping service) and record
+where with `note_anchor()`. Research tooling, not betting advice.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import secrets
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+
+import numpy as np
+
+from .eprocess import BettingCS, MarketEProcess, NullFamily, devig
+
+CERT_VERSION = "proof-of-edge/1"
+GENESIS = "0" * 64
+
+
+def _ts(s: str) -> datetime:
+    d = datetime.fromisoformat(s)
+    if d.tzinfo is None:
+        raise ValueError(f"timestamp {s!r} needs a timezone, e.g. 2026-12-11T15:00:00+00:00")
+    return d
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _canon(obj) -> bytes:
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+
+
+def forecast_digest(event_id: str, probs, nonce_hex: str) -> str:
+    """SHA-256 of the canonical JSON of (event id, probabilities, nonce). Floats round-trip exactly through JSON."""
+    return hashlib.sha256(_canon({"event_id": str(event_id), "probs": [float(x) for x in probs], "nonce": nonce_hex})).hexdigest()
+
+
+def _entry_hash(body: dict) -> str:
+    return hashlib.sha256(_canon(body)).hexdigest()
+
+
+def scaled_gain(p, q, y: int, clip_p: float = 0.01) -> float:
+    """Per-event log-loss gain of the model over the market, scaled into [-1, 1] (positive = model better)."""
+    lp = -math.log(max(float(p[y]), clip_p))
+    lq = -math.log(max(float(q[y]), clip_p))
+    return (lq - lp) / -math.log(clip_p)
+
+
+@dataclass(frozen=True)
+class Receipt:
+    event_id: str
+    digest: str
+    nonce_hex: str
+
+
+@dataclass
+class PrecommitLedger:
+    model_name: str = "model"
+    alpha: float = 0.05
+    null: NullFamily = field(default_factory=NullFamily.point)
+    clip_p: float = 0.01
+
+    def __post_init__(self) -> None:
+        self.entries: list[dict] = []
+        self.head = GENESIS
+        self._secret: dict[str, tuple[list, str]] = {}
+        self._commits: dict[str, dict] = {}
+        self._settled: set[str] = set()
+        self.ep = MarketEProcess(alpha=self.alpha, null=self.null)
+        self.cs = BettingCS(alpha=self.alpha)
+        self._append({"kind": "genesis", "model": self.model_name, "alpha": self.alpha, "clip_p": self.clip_p,
+                      "null": {"method": self.null.method, "params": list(self.null.params)}, "version": CERT_VERSION})
+
+    def _append(self, body: dict) -> dict:
+        body = dict(body, i=len(self.entries), prev=self.head)
+        self.head = _entry_hash(body)
+        entry = dict(body, hash=self.head)
+        self.entries.append(entry)
+        return entry
+
+    def commit(self, event_id: str, probs, *, starts_at: str, committed_at: str | None = None, nonce: bytes | None = None) -> Receipt:
+        """Lock in a forecast before the event starts. Publish the returned digest; keep the nonce private."""
+        event_id = str(event_id)
+        if event_id in self._commits:
+            raise ValueError(f"event {event_id!r} already has a commitment; one forecast per event")
+        p = np.asarray(probs, dtype=float)
+        if p.ndim != 1 or len(p) < 2 or p.min() < 0 or not math.isclose(p.sum(), 1.0, abs_tol=1e-6):
+            raise ValueError("probs must be a probability vector over at least two outcomes")
+        committed_at = committed_at or _now()
+        if _ts(committed_at) >= _ts(starts_at):
+            raise ValueError("a forecast must be committed before the event starts")
+        nonce_hex = (nonce or secrets.token_bytes(16)).hex()
+        d = forecast_digest(event_id, p, nonce_hex)
+        self._secret[event_id] = ([float(x) for x in p], nonce_hex)
+        self._commits[event_id] = self._append({"kind": "commit", "event_id": event_id, "digest": d, "committed_at": committed_at, "starts_at": starts_at})
+        return Receipt(event_id, d, nonce_hex)
+
+    def settle(self, event_id: str, outcome: int, *, odds=None, market_probs=None, probs=None, nonce_hex: str | None = None) -> dict:
+        """Reveal a committed forecast, attach the market and the result, and score it."""
+        event_id = str(event_id)
+        if event_id not in self._commits:
+            raise ValueError(f"no commitment for event {event_id!r}")
+        if event_id in self._settled:
+            raise ValueError(f"event {event_id!r} is already settled")
+        if probs is None or nonce_hex is None:
+            probs, nonce_hex = self._secret[event_id]
+        probs = [float(x) for x in probs]
+        if forecast_digest(event_id, probs, nonce_hex) != self._commits[event_id]["digest"]:
+            raise ValueError("revealed forecast does not match its commitment")
+        if (odds is None) == (market_probs is None):
+            raise ValueError("give exactly one of odds or market_probs")
+        body = {"kind": "settle", "event_id": event_id, "probs": probs, "nonce": nonce_hex, "outcome": int(outcome)}
+        if odds is not None:
+            body["odds"] = [float(x) for x in odds]
+            q = devig(np.asarray(body["odds"]), self.ep.reference)
+            self.ep.update(probs, outcome, odds=np.asarray(body["odds"]))
+        else:
+            body["market_probs"] = [float(x) for x in market_probs]
+            q = np.asarray(body["market_probs"])
+            self.ep.update(probs, outcome, market_probs=q)
+        self.cs.update(scaled_gain(probs, q, int(outcome), self.clip_p))
+        self._settled.add(event_id)
+        return self._append(body)
+
+    def anchor(self) -> str:
+        """Current head hash: publish it somewhere with an independent timestamp."""
+        return self.head
+
+    def note_anchor(self, where: str, at: str | None = None) -> dict:
+        return self._append({"kind": "anchor", "anchored_head": self.head, "where": str(where), "at": at or _now()})
+
+    def summary(self) -> dict:
+        s = self.ep.summary()
+        lo, hi = self.cs.interval
+        m = -math.log(self.clip_p)
+        s.update({"gain_cs_log_loss": [lo * m, hi * m], "pending": len(self._commits) - len(self._settled)})
+        return s
+
+    def certificate(self, issued_at: str | None = None) -> dict:
+        return {"version": CERT_VERSION, "model": self.model_name, "issued_at": issued_at or _now(), "head": self.head,
+                "entries": [dict(e) for e in self.entries], "claimed": self.summary()}
+
+
+@dataclass
+class Verification:
+    ok: bool
+    problems: list[str]
+    recomputed: dict
+
+    def text(self) -> str:
+        r = self.recomputed
+        head = "VALID" if self.ok else "INVALID"
+        lines = [f"{head} certificate: {r.get('events', 0)} settled events, e-value {r.get('e_value', float('nan')):.4g}, "
+                 f"anytime p {r.get('anytime_p', float('nan')):.3g}, log-loss gain 95% CS {r.get('gain_cs_log_loss')}"]
+        lines += [f"  problem: {p}" for p in self.problems]
+        return "\n".join(lines)
+
+
+def verify_certificate(cert: dict, grace: timedelta = timedelta(days=3)) -> Verification:
+    """Recompute a proof-of-edge certificate from its entries alone.
+
+    Checks: hash chain; a single genesis; one commit per event, made before the event starts; every settlement
+    matches its commitment's digest; every event that started more than `grace` before issue is settled (no
+    silently dropped losers). The e-value and interval are recomputed with settlements in canonical order
+    (event start time, then event id), so the producer cannot reorder events to inflate the running maximum.
+    """
+    problems: list[str] = []
+    entries = cert.get("entries", [])
+    head = GENESIS
+    for k, e in enumerate(entries):
+        body = {key: v for key, v in e.items() if key != "hash"}
+        if body.get("prev") != head or body.get("i") != k or _entry_hash(body) != e.get("hash"):
+            problems.append(f"hash chain broken at entry {k}")
+            break
+        head = e["hash"]
+    if head != cert.get("head"):
+        problems.append("certificate head does not match the chain")
+    if not entries or entries[0].get("kind") != "genesis":
+        return Verification(False, problems + ["missing genesis entry"], {})
+    g = entries[0]
+    null = NullFamily(g["null"]["method"], tuple(g["null"]["params"]))
+    commits: dict[str, dict] = {}
+    settles: dict[str, dict] = {}
+    for e in entries[1:]:
+        kind, eid = e.get("kind"), e.get("event_id")
+        if kind == "commit":
+            if eid in commits:
+                problems.append(f"event {eid}: more than one commitment")
+                continue
+            if _ts(e["committed_at"]) >= _ts(e["starts_at"]):
+                problems.append(f"event {eid}: committed after the start")
+            commits[eid] = e
+        elif kind == "settle":
+            if eid not in commits:
+                problems.append(f"event {eid}: settled without a commitment")
+                continue
+            if eid in settles:
+                problems.append(f"event {eid}: settled twice")
+                continue
+            if forecast_digest(eid, e["probs"], e["nonce"]) != commits[eid]["digest"]:
+                problems.append(f"event {eid}: revealed forecast does not match commitment")
+            settles[eid] = e
+        elif kind in ("anchor",):
+            pass
+        else:
+            problems.append(f"unknown entry kind {kind!r}")
+    issued = _ts(cert.get("issued_at", _now()))
+    missing = [eid for eid, c in commits.items() if eid not in settles and _ts(c["starts_at"]) + grace < issued]
+    if missing:
+        problems.append(f"{len(missing)} committed event(s) finished but never settled, e.g. {missing[:3]}")
+    ep = MarketEProcess(alpha=g["alpha"], null=null)
+    cs = BettingCS(alpha=g["alpha"])
+    order = sorted(settles, key=lambda eid: (_ts(commits[eid]["starts_at"]), eid))
+    for eid in order:
+        e = settles[eid]
+        if "odds" in e:
+            ep.update(e["probs"], e["outcome"], odds=np.asarray(e["odds"]))
+            q = devig(np.asarray(e["odds"]), ep.reference)
+        else:
+            q = np.asarray(e["market_probs"])
+            ep.update(e["probs"], e["outcome"], market_probs=q)
+        cs.update(scaled_gain(e["probs"], q, int(e["outcome"]), g["clip_p"]))
+    rec = ep.summary()
+    m = -math.log(g["clip_p"])
+    lo, hi = cs.interval
+    rec["gain_cs_log_loss"] = [lo * m, hi * m]
+    rec["pending"] = len(commits) - len(settles)
+    return Verification(not problems, problems, rec)

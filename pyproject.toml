@@ -16,7 +16,7 @@ dependencies = ["numpy>=1.24"]
 ladder-holdout = "ladder_holdout.cli:main"
 
 [project.optional-dependencies]
-dev = ["pytest>=7"]
+dev = ["pytest>=7", "scipy>=1.10"]
 data = ["pandas>=2.0"]
 
 [tool.setuptools.packages.find]

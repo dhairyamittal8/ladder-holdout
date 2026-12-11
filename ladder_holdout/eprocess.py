@@ -1,0 +1,357 @@
+"""Anytime-valid tests of "this model beats the market" (testing by betting).
+
+The idea in one paragraph. Suppose the market is right: every outcome y_t is drawn from the market's fair
+probabilities q_t. A bettor who stakes wealth at those fair odds on any belief r_t chosen *before* y_t is seen has
+wealth W_t = prod_s r_s(y_s) / q_s(y_s), and under the null that product is a nonnegative martingale with
+W_0 = 1. Ville's inequality then gives P(sup_t W_t >= 1/alpha) <= alpha: you may look at the evidence after every
+match, stop whenever you like, and the false-positive rate is still at most alpha. Classical tests (t-test,
+Diebold-Mariano) lose that guarantee the moment you peek; see experiments/peeking.py.
+
+What this module adds on top of the textbook construction:
+
+1. A *model-agnostic numerator*. The bettor's belief is r = lam * p_model + (1 - lam) * q, mixed over a grid of
+   lam with a prior (a Bayesian or "universal portfolio" mixture). It never needs to know the right amount of trust
+   in the model, and its log wealth is within O(log t) of the best fixed lam chosen in hindsight.
+2. A *composite, margin-robust null*. Bookmaker odds carry a margin, and how you strip it (proportional, power,
+   Shin, ...) is a modelling choice an analyst can quietly tune. Here the null is a whole family
+   {q^theta : theta in Theta} of de-margined markets, and the denominator is the best of them in hindsight
+   (universal inference, Wasserman, Ramdas and Balakrishnan 2020). The statistic is upper-bounded by the true-theta
+   test martingale, so it is an e-process for every member of the family at once: rejecting means the model beat
+   *every* de-margining in Theta, not just a convenient one.
+3. A *betting confidence sequence* for the mean per-event log-loss gain (Waudby-Smith and Ramdas 2023, hedged
+   capital), valid uniformly over time.
+
+The null family is exactly the grid you pass (a finite set); it is not silently extended to a continuum.
+References are in the README. Research tooling, not betting advice.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from ._special import logsumexp
+
+# ---------------------------------------------------------------- de-margining ("de-vigging") families
+
+
+def implied(odds) -> np.ndarray:
+    o = np.asarray(odds, dtype=float)
+    if (o <= 1.0).any():
+        raise ValueError("decimal odds must be > 1")
+    return 1.0 / o
+
+
+def devig(odds, method: str = "multiplicative", param: float | None = None) -> np.ndarray:
+    """Decimal odds (..., K) to fair probabilities (..., K) that sum to 1.
+
+    multiplicative: pi / sum(pi)                                   (no parameter)
+    power:          pi**theta / sum(pi**theta), theta = param       (theta > 1 shrinks longshots)
+    shin:           Shin (1993) insider-trading model at insider share z = param, then renormalised
+    additive:       pi - (sum(pi) - 1) / K, floored at 1e-9, renormalised
+    """
+    pi = implied(odds)
+    s = pi.sum(axis=-1, keepdims=True)
+    if method == "multiplicative":
+        q = pi / s
+    elif method == "power":
+        theta = 1.0 if param is None else float(param)
+        q = pi**theta
+        q = q / q.sum(axis=-1, keepdims=True)
+    elif method == "shin":
+        z = 0.0 if param is None else float(param)
+        if not 0.0 <= z < 1.0:
+            raise ValueError("shin z must be in [0, 1)")
+        q = (np.sqrt(z * z + 4.0 * (1.0 - z) * pi * pi / s) - z) / (2.0 * (1.0 - z))
+        q = q / q.sum(axis=-1, keepdims=True)
+    elif method == "additive":
+        k = pi.shape[-1]
+        q = np.maximum(pi - (s - 1.0) / k, 1e-9)
+        q = q / q.sum(axis=-1, keepdims=True)
+    else:
+        raise ValueError(f"unknown method {method!r}")
+    return q
+
+
+def shin_z(odds, tol: float = 1e-12) -> np.ndarray:
+    """The Shin insider share z that makes the unnormalised Shin probabilities sum to exactly 1, per row."""
+    pi = np.atleast_2d(implied(odds))
+    out = np.empty(len(pi))
+    for i, row in enumerate(pi):
+        s = row.sum()
+        lo, hi = 0.0, 0.999
+        f = lambda z: ((np.sqrt(z * z + 4 * (1 - z) * row * row / s) - z) / (2 * (1 - z))).sum() - 1.0  # noqa: E731
+        if f(lo) <= 0:
+            out[i] = 0.0
+            continue
+        while hi - lo > tol:
+            mid = 0.5 * (lo + hi)
+            lo, hi = (mid, hi) if f(mid) > 0 else (lo, mid)
+        out[i] = 0.5 * (lo + hi)
+    return out
+
+
+@dataclass(frozen=True)
+class NullFamily:
+    """A finite family of de-margined markets. The null hypothesis is: one fixed member is calibrated."""
+
+    method: str = "multiplicative"
+    params: tuple = (None,)
+
+    @staticmethod
+    def point() -> "NullFamily":
+        return NullFamily("multiplicative", (None,))
+
+    @staticmethod
+    def power(lo: float = 0.85, hi: float = 1.25, n: int = 41) -> "NullFamily":
+        return NullFamily("power", tuple(float(x) for x in np.linspace(lo, hi, n)))
+
+    @staticmethod
+    def shin(hi: float = 0.12, n: int = 25) -> "NullFamily":
+        return NullFamily("shin", tuple(float(x) for x in np.linspace(0.0, hi, n)))
+
+    def probs(self, odds) -> np.ndarray:
+        """(G, ..., K) fair probabilities, one slice per family member."""
+        return np.stack([devig(odds, self.method, p) for p in self.params])
+
+
+# ---------------------------------------------------------------- the market e-process
+
+
+def _check_probs(p: np.ndarray) -> np.ndarray:
+    p = np.asarray(p, dtype=float)
+    if p.min() < 0 or not np.allclose(p.sum(axis=-1), 1.0, atol=1e-6):
+        raise ValueError("probabilities must be non-negative and sum to 1")
+    return p
+
+
+@dataclass
+class MarketEProcess:
+    """Sequential "does this model beat the market?" test that stays valid under continuous monitoring.
+
+    Feed events one at a time with update(). The model's probabilities must be fixed before the outcome is known
+    (use ledger.PrecommitLedger to make that verifiable). Market input is either decimal odds (then the null
+    family is used) or already-fair probabilities such as an exchange mid price (point null).
+
+    e_value      current evidence against the null (1 = none; 20 = reject at alpha = 0.05)
+    anytime_p    min(1, 1 / max e so far), a p-value valid at any stopping time
+    lam_mean     posterior mean weight on the model inside the bettor's belief (0 = trust the market fully)
+    """
+
+    alpha: float = 0.05
+    null: NullFamily = field(default_factory=NullFamily.point)
+    lambdas: np.ndarray = field(default_factory=lambda: np.linspace(0.0, 1.0, 41))
+    prior: np.ndarray | None = None
+    reference: str = "multiplicative"
+
+    def __post_init__(self) -> None:
+        if not 0 < self.alpha < 1:
+            raise ValueError("alpha must be in (0, 1)")
+        self.lambdas = np.asarray(self.lambdas, dtype=float)
+        if self.lambdas.min() < 0 or self.lambdas.max() > 1:
+            raise ValueError("lambdas must lie in [0, 1]")
+        w = np.ones(len(self.lambdas)) if self.prior is None else np.asarray(self.prior, dtype=float)
+        self._logw = np.log(w / w.sum())
+        self._lognum = np.zeros(len(self.lambdas))
+        self._logden = np.zeros(len(self.null.params))
+        self.t = 0
+        self.log_e = 0.0
+        self.max_log_e = 0.0
+        self.path: list[float] = []
+
+    # one event
+    def update(self, p_model, y: int, odds=None, market_probs=None) -> float:
+        p = _check_probs(p_model)
+        if (odds is None) == (market_probs is None):
+            raise ValueError("give exactly one of odds or market_probs")
+        y = int(y)
+        if not 0 <= y < len(p):
+            raise ValueError("outcome index out of range")
+        if odds is not None:
+            q_ref = devig(odds, self.reference)
+            q_null = self.null.probs(odds)
+        else:
+            q_ref = _check_probs(market_probs)
+            q_null = q_ref[None, :]
+        if q_ref.shape != p.shape:
+            raise ValueError("model and market must have the same number of outcomes")
+        r_y = self.lambdas * p[y] + (1.0 - self.lambdas) * q_ref[y]
+        with np.errstate(divide="ignore"):
+            self._lognum += np.log(r_y)
+        self._logden += np.log(np.maximum(q_null[:, y], 1e-300))
+        self.t += 1
+        self.log_e = float(logsumexp(self._logw + self._lognum) - self._logden.max())
+        self.max_log_e = max(self.max_log_e, self.log_e)
+        self.path.append(self.log_e)
+        return self.log_e
+
+    def run(self, p_model, y, odds=None, market_probs=None) -> np.ndarray:
+        """Feed a whole sequence (in time order). Returns the log e-value path."""
+        p = _check_probs(p_model)
+        y = np.asarray(y, dtype=int)
+        if (odds is None) == (market_probs is None):
+            raise ValueError("give exactly one of odds or market_probs")
+        if p.ndim != 2 or len(y) != len(p) or y.min() < 0 or y.max() >= p.shape[1]:
+            raise ValueError("need (n, K) model probabilities and n outcomes in range")
+        n, idx = len(y), np.arange(len(y))
+        if odds is not None:
+            q_ref = devig(odds, self.reference)
+            q_null = self.null.probs(odds)  # (G, n, K)
+        else:
+            q_ref = _check_probs(market_probs)
+            q_null = q_ref[None]
+        if q_ref.shape != p.shape:
+            raise ValueError("model and market must have the same shape")
+        r_y = self.lambdas[:, None] * p[idx, y][None, :] + (1.0 - self.lambdas)[:, None] * q_ref[idx, y][None, :]
+        with np.errstate(divide="ignore"):
+            num = self._lognum[:, None] + np.cumsum(np.log(r_y), axis=1)
+        den = self._logden[:, None] + np.cumsum(np.log(np.maximum(q_null[:, idx, y], 1e-300)), axis=1)
+        path = logsumexp(self._logw[:, None] + num, axis=0) - den.max(axis=0)
+        self._lognum, self._logden = num[:, -1].copy(), den[:, -1].copy()
+        self.t += n
+        self.log_e = float(path[-1])
+        self.max_log_e = max(self.max_log_e, float(path.max()))
+        self.path.extend(path.tolist())
+        return np.asarray(self.path)
+
+    @property
+    def e_value(self) -> float:
+        return math.exp(min(self.log_e, 700.0))
+
+    @property
+    def anytime_p(self) -> float:
+        return min(1.0, math.exp(-self.max_log_e))
+
+    @property
+    def rejected(self) -> bool:
+        return self.max_log_e >= math.log(1.0 / self.alpha)
+
+    @property
+    def lam_mean(self) -> float:
+        post = self._logw + self._lognum
+        post = np.exp(post - post.max())
+        return float((post * self.lambdas).sum() / post.sum())
+
+    @property
+    def theta_hat(self):
+        """The null family member that fits the outcomes best so far (the adversary's choice)."""
+        return self.null.params[int(np.argmax(self._logden))]
+
+    def summary(self) -> dict:
+        return {
+            "events": self.t,
+            "log_e": self.log_e,
+            "e_value": self.e_value,
+            "max_log_e": self.max_log_e,
+            "anytime_p": self.anytime_p,
+            "rejected_at_alpha": self.rejected,
+            "alpha": self.alpha,
+            "lambda_posterior_mean": self.lam_mean,
+            "null_method": self.null.method,
+            "null_size": len(self.null.params),
+            "null_best_member": self.theta_hat,
+        }
+
+
+# ---------------------------------------------------------------- bet-log e-process
+
+
+def bet_log_eprocess(won, close_prob, deltas=None, one_sided: bool = True, alpha: float = 0.05) -> dict:
+    """Anytime-valid test that a bettor's picks win more often than the closing market says.
+
+    Null: bet t wins with probability close_prob[t] (the de-margined closing price), independently given the past.
+    Alternative family: win probability sigmoid(logit(close_prob) + delta), mixed uniformly over a grid of delta
+    (delta > 0 only when one_sided). Returns the log e-value path and summary numbers.
+    """
+    w = np.asarray(won, dtype=float)
+    q = np.asarray(close_prob, dtype=float)
+    if len(w) != len(q) or not np.isin(w, (0.0, 1.0)).all() or (q <= 0).any() or (q >= 1).any():
+        raise ValueError("need 0/1 outcomes and close_prob strictly inside (0, 1), equal length")
+    if deltas is None:
+        deltas = np.linspace(0.025, 1.0, 40) if one_sided else np.concatenate([-np.linspace(0.025, 1.0, 40)[::-1], np.linspace(0.025, 1.0, 40)])
+    deltas = np.asarray(deltas, dtype=float)
+    lq = np.log(q) - np.log1p(-q)
+    r = 1.0 / (1.0 + np.exp(-(lq[None, :] + deltas[:, None])))  # (D, n)
+    step = np.where(w[None, :] == 1, np.log(r) - np.log(q)[None, :], np.log1p(-r) - np.log1p(-q)[None, :])
+    cum = np.cumsum(step, axis=1)
+    path = logsumexp(cum - math.log(len(deltas)), axis=0)
+    mx = float(np.maximum.accumulate(np.concatenate([[0.0], path]))[-1])
+    post = cum[:, -1] - cum[:, -1].max()
+    post = np.exp(post) / np.exp(post).sum()
+    return {
+        "n": int(len(w)),
+        "log_e_path": path,
+        "log_e": float(path[-1]),
+        "max_log_e": mx,
+        "anytime_p": min(1.0, math.exp(-mx)),
+        "rejected_at_alpha": mx >= math.log(1 / alpha),
+        "delta_posterior_mean": float((post * deltas).sum()),
+        "observed_minus_expected_wins": float(w.sum() - q.sum()),
+    }
+
+
+# ---------------------------------------------------------------- betting confidence sequence
+
+
+@dataclass
+class BettingCS:
+    """Time-uniform confidence sequence for the mean of bounded observations (hedged-capital betting CS).
+
+    Observations must lie in [lo, hi]. After every update, `interval` holds a (1 - alpha) interval that covers the
+    true mean simultaneously for all times with probability >= 1 - alpha (Waudby-Smith and Ramdas 2023, Thm. 3,
+    with the predictable plug-in bet and c = 1/2). Running intersection is used, which keeps validity.
+    """
+
+    alpha: float = 0.05
+    lo: float = -1.0
+    hi: float = 1.0
+    grid: int = 2000
+    c: float = 0.5
+
+    def __post_init__(self) -> None:
+        if self.hi <= self.lo:
+            raise ValueError("need lo < hi")
+        self._m = np.linspace(0.0, 1.0, self.grid + 2)[1:-1]
+        self._lkp = np.zeros(self.grid)
+        self._lkm = np.zeros(self.grid)
+        self._t = 0
+        self._sum = 0.0
+        self._mu = 0.5
+        self._ss = 0.25
+        self._l, self._u = 0.0, 1.0
+        self._thr = math.log(1.0 / self.alpha)
+
+    def update(self, x: float) -> tuple[float, float]:
+        z = (float(x) - self.lo) / (self.hi - self.lo)
+        if not -1e-12 <= z <= 1 + 1e-12:
+            raise ValueError("observation outside [lo, hi]")
+        z = min(max(z, 0.0), 1.0)
+        self._t += 1
+        t = self._t
+        sig2 = self._ss / t  # predictable variance estimate (uses data before x)
+        lam = math.sqrt(2.0 * math.log(2.0 / self.alpha) / (sig2 * t * math.log(t + 1.0)))
+        lp = np.minimum(lam, self.c / self._m)
+        lm = np.minimum(lam, self.c / (1.0 - self._m))
+        self._lkp += np.log1p(lp * (z - self._m))
+        self._lkm += np.log1p(-lm * (z - self._m))
+        logk = np.logaddexp(self._lkp, self._lkm) + math.log(0.5)
+        inside = logk < self._thr
+        if inside.any():
+            self._l = max(self._l, float(self._m[inside].min()))
+            self._u = min(self._u, float(self._m[inside].max()))
+        # update the plug-in mean and variance *after* the bet
+        self._sum += z
+        self._mu = (0.5 + self._sum) / (t + 1)
+        self._ss += (z - self._mu) ** 2
+        return self.interval
+
+    @property
+    def interval(self) -> tuple[float, float]:
+        s = self.hi - self.lo
+        return (self.lo + s * self._l, self.lo + s * self._u)
+
+    @property
+    def n(self) -> int:
+        return self._t
