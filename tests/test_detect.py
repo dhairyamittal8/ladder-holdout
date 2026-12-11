@@ -109,3 +109,22 @@ def test_cli_detect(tmp_path, capsys):
     assert main(["detect", str(path)]) == 0
     out = capsys.readouterr().out
     assert "P(false alarm within" in out and "ALARM at event" in out
+
+
+def test_composite_null_false_alarms_stay_below_bound():
+    # The bookmaker's fair price is the truth and its odds carry a 5% margin with a longshot bias that the power
+    # family recovers exactly; a model with no extra information must alarm with probability <= n / c.
+    from ladder_holdout.simulate import market_odds
+
+    n, c, reps, alarms = 150, 1500.0, 120, 0
+    fam = NullFamily.power(n=9)
+    for r in range(reps):
+        lg = simulate_league(6, 5, seed=100 + r)
+        t = lg.true_probs[:n]
+        odds, _ = market_odds(t, noise_sd=0.0, margin=0.05, longshot_theta=1.1, seed=r)
+        y = draw_outcomes(t, seed=500 + r)
+        model = noisy_forecast(t, 0.1, seed=900 + r)
+        d = EdgeOnsetDetector(threshold=c, null=fam, window=60)
+        d.run(model, y, odds=odds)
+        alarms += d.alarmed
+    assert alarms / reps <= n / c + 0.05

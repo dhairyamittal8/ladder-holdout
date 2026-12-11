@@ -18,7 +18,7 @@ import numpy as np
 
 root = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(root))
-from ladder_holdout.adapters import binary_scaled_paired_diffs, holdout_commitment, scaled_step  # noqa: E402
+from ladder_holdout.adapters import binary_scaled_paired_diffs, holdout_commitment  # noqa: E402
 from ladder_holdout.paired_gate import PairedGate  # noqa: E402
 
 API = "https://api.elections.kalshi.com/trade-api/v2"
