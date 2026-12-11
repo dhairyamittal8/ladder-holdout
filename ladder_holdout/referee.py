@@ -26,12 +26,14 @@ import numpy as np
 from .calibration import corp_decomposition, one_vs_rest
 from .eprocess import (
     CALIBRATION_SHIFTS,
+    BatchMarketEProcess,
     BettingCS,
     CalibrationEProcess,
     KellyWealthEProcess,
     MarketEProcess,
     NullFamily,
     asymptotic_cs,
+    batch_bounds,
     betting_cs_batch,
     devig,
 )
@@ -44,7 +46,8 @@ def _log_loss(p: np.ndarray, y: np.ndarray, clip: float) -> np.ndarray:
 
 
 def referee(model, outcomes, odds=None, market_probs=None, alpha: float = 0.05, clip_p: float = 0.01,
-            null: str = "power", max_changes: int = 0, periods=None, paths: bool = False, labels=None) -> dict:
+            null: str = "power", max_changes: int = 0, periods=None, paths: bool = False, labels=None,
+            batches=None) -> dict:
     """Run the four-question referee on (n, K) model probabilities, outcomes in 0..K-1 and the market.
 
     Rows must be in time order and the model's row t must have been fixed before outcome t was known.
@@ -57,6 +60,10 @@ def referee(model, outcomes, odds=None, market_probs=None, alpha: float = 0.05, 
     which costs much less power than allowing them anywhere. Labels must come from the calendar, not the results.
     `paths=True` adds out["paths"]: the log e-value after every event for the information and profit tests.
     `labels` (one name per outcome, e.g. ["home", "draw", "away"]) names the outcome the calibration line flags.
+    `batches` (one label per row, for example the matchday or the kick-off date; a batch's rows consecutive) settles
+    the events of a batch together, so every test stays valid however the results of one batch depend on each other
+    (a common shock, weather, a refereeing directive). The information, profit and calibration tests then use one
+    betting factor per batch, and the accuracy intervals use the batch means of the gain. It costs a little power.
     """
     p = np.asarray(model, dtype=float)
     y = np.asarray(outcomes, dtype=int)
@@ -72,6 +79,12 @@ def referee(model, outcomes, odds=None, market_probs=None, alpha: float = 0.05, 
         raise ValueError(f"outcomes must be integers from 0 to {p.shape[1] - 1} (the model's columns)")
     if labels is not None and len(labels) != p.shape[1]:
         raise ValueError("labels must name every outcome")
+    if batches is not None:
+        if np.shape(batches) != (len(y),):
+            raise ValueError("batches must be one label per event")
+        if max_changes:
+            raise ValueError("batches and max_changes cannot be combined yet")
+        starts = batch_bounds(batches)
     families = {"point": NullFamily.point, "power": NullFamily.power, "shin": NullFamily.shin, "robust": NullFamily.robust}
     if null not in families:
         raise ValueError(f"unknown null {null!r}; choose one of {sorted(families)}")
@@ -89,28 +102,43 @@ def referee(model, outcomes, odds=None, market_probs=None, alpha: float = 0.05, 
 
     out: dict = {"events": n, "outcomes_per_event": k, "alpha": alpha}
 
-    ep = MarketEProcess(alpha=alpha, null=fam, max_changes=max_changes if o is not None else 0)
-    if o is not None:
-        ep.run(p, y, odds=o, periods=periods if max_changes else None)
+    if batches is not None:
+        out["batches"] = len(starts)
+        ep = BatchMarketEProcess(alpha=alpha, null=fam)
+        if o is not None:
+            ep.run(p, y, batches, odds=o)
+        else:
+            ep.run(p, y, batches, market_probs=q)
     else:
-        ep.run(p, y, market_probs=q)
+        ep = MarketEProcess(alpha=alpha, null=fam, max_changes=max_changes if o is not None else 0)
+        if o is not None:
+            ep.run(p, y, odds=o, periods=periods if max_changes else None)
+        else:
+            ep.run(p, y, market_probs=q)
     out["information"] = ep.summary()
 
     if o is not None:
         kw = KellyWealthEProcess(alpha=alpha)
-        kw.run(p, y, o)
+        kw.run(p, y, o, batches=batches)
         out["profit"] = kw.summary()
     else:
         out["profit"] = None
 
+    def by_batch(x):
+        """Batch means of a per-event series (the series itself without batches): one draw per batch."""
+        if batches is None:
+            return x
+        return np.add.reduceat(x, starts, axis=-1) / np.diff(np.append(starts, n))
+
     cs = BettingCS(alpha=alpha)
-    for t in range(n):
-        cs.update(scaled_gain(p[t], q[t], int(y[t]), clip_p))
+    sg = np.array([scaled_gain(p[t], q[t], int(y[t]), clip_p) for t in range(n)])
+    for v in by_batch(sg):
+        cs.update(float(v))
     m = -math.log(clip_p)
     lo, hi = cs.interval
     ll_model, ll_market = _log_loss(p, y, clip_p), _log_loss(q, y, clip_p)
     dm = diebold_mariano(ll_model, ll_market)
-    acs = asymptotic_cs(ll_market - ll_model, alpha=alpha)
+    acs = asymptotic_cs(by_batch(ll_market - ll_model), alpha=alpha)
     out["accuracy"] = {
         "mean_log_loss_model": float(ll_model.mean()),
         "mean_log_loss_market": float(ll_market.mean()),
@@ -126,6 +154,9 @@ def referee(model, outcomes, odds=None, market_probs=None, alpha: float = 0.05, 
         "dm_p_two_sided": dm.p_two_sided,
         "dm_note": "fixed-sample test: valid only if n was fixed in advance and looked at once",
     }
+    if batches is not None:
+        out["accuracy"]["batch_note"] = ("the intervals cover the average over batches of each batch's mean gain"
+                                         " (equal to the per-event mean when batches are the same size)")
 
     if o is not None and len(fam.params) > 1:
         # Accuracy against every de-vig member at once (intersection-union test): "the model beats every member"
@@ -134,8 +165,9 @@ def referee(model, outcomes, odds=None, market_probs=None, alpha: float = 0.05, 
         qf = fam.probs(o)  # (G, n, K)
         ll_f = -np.log(np.clip(qf[:, np.arange(n), y], clip_p, 1.0))  # (G, n)
         g = ll_f - ll_model[None, :]
-        exact = betting_cs_batch(g / m, alpha=alpha) * m
-        arows = [asymptotic_cs(row, alpha=alpha) for row in g]
+        gb = by_batch(g)
+        exact = betting_cs_batch(gb / m, alpha=alpha) * m
+        arows = [asymptotic_cs(row, alpha=alpha) for row in gb]
         alow = np.array([a["interval"][0] for a in arows])
         hard = int(np.argmin(g.mean(axis=1)))
         out["accuracy"]["vs_every_devig"] = {
@@ -149,7 +181,7 @@ def referee(model, outcomes, odds=None, market_probs=None, alpha: float = 0.05, 
         }
 
     cal = CalibrationEProcess(alpha=alpha, shifts=CALIBRATION_SHIFTS if p.shape[1] <= 3 else None)
-    cal.run(p, y)
+    cal.run(p, y, batches=batches)
     out["calibration"] = cal.summary()
     flag = out["calibration"].get("outcome_flag")
     if flag is not None and labels is not None:
@@ -174,8 +206,10 @@ def _verdict(r: dict) -> str:
     lines = []
     lines.append(("information: YES" if info["rejected_at_alpha"] else "information: not shown")
                  + f" (anytime p {info['anytime_p']:.3g}, max e {math.exp(min(info['max_log_e'], 700)):.3g},"
-                   f" model weight {info['lambda_posterior_mean']:.2f}, null {info['null_method']}"
-                   + (f" with up to {info['null_max_changes']} switches" if info.get("null_max_changes") else "") + ")")
+                   + (f" model weight {info['lambda_posterior_mean']:.2f}," if "lambda_posterior_mean" in info else "")
+                   + f" null {info['null_method']}"
+                   + (f" with up to {info['null_max_changes']} switches" if info.get("null_max_changes") else "")
+                   + (f", settled by {info['batches']} batches" if "batches" in info else "") + ")")
     if prof is not None:
         lines.append(("profit: YES" if prof["rejected_at_alpha"] else "profit: not shown")
                      + f" (anytime p {prof['anytime_p']:.3g} at the real odds, margin included)")

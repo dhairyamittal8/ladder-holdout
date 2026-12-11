@@ -2,7 +2,7 @@
 
 **A referee for "my model beats the market" claims that cannot be fooled by peeking, by trying many models, by choosing how to strip the bookmaker's margin, or by quietly deleting the losses.**
 
-Version 0.4 adds an anytime-valid, tamper-evident proof-of-edge system on top of the original Ladder holdout oracle (still here, described in the second half). Everything is numpy-only, free, and tested (175 tests, CI on Python 3.10 and 3.12). Every validity claim is proved in [THEORY.md](THEORY.md).
+Version 0.4 adds an anytime-valid, tamper-evident proof-of-edge system on top of the original Ladder holdout oracle (still here, described in the second half). Everything is numpy-only, free, and tested (185 tests, CI on Python 3.10 and 3.12). Every validity claim is proved in [THEORY.md](THEORY.md).
 
 ## In plain English
 
@@ -28,7 +28,7 @@ It does not find edges and it is not betting advice. Its job is to tell you chea
 
 ```bash
 pip install -e ".[dev]"
-pytest -q                                          # 175 tests
+pytest -q                                          # 185 tests
 python examples/tour.py                            # the v0.4 API in one page: referee, leaderboard, edge map, detector
 python examples/proof_of_edge.py                   # lock forecasts and odds, settle, certify, then try 5 ways to cheat
 ladder-holdout verify examples/out/certificate.json --require-anchors
@@ -214,6 +214,21 @@ On the demo record (`examples/out/demo_forecasts.csv`) only "all" is certified (
 
 The day-one test is valid but misses four late edges out of five within the run. The rolling window notices sooner, but it raises a false alarm in 15% of runs with no edge at all, three times its nominal 5%, because thousands of overlapping windows each get 5%. The detector keeps the guarantee and finds 91% of late edges; it dates the start of the edge to within a median of 112 matches.
 
+### 3e. Matches on the same day that move together
+
+The tests above multiply one factor per match, which is only valid if each result follows the market given everything before it, including the other results of the same matchday. If a common shock moves a whole matchday (bad weather that helps underdogs, a refereeing directive), a model that leans the same way on every match sees its factors move together, and false alarms climb. `python experiments/matchday_dependence.py 2000 4` builds worlds where every match follows the market's fair price exactly, joined on each matchday of 10 by a Gaussian copula with correlation ρ, and runs records of 1,520 matches checked after every event:
+
+| Model (no edge by construction) | ρ = 0 | ρ = 0.1 | ρ = 0.3 | ρ = 0.6 |
+|---|---:|---:|---:|---:|
+| home bias (+0.15 home log-odds), per match | 2.5% | 8.6% | 24.2% | 39.1% |
+| home bias, settled by matchday | 1.1% | 1.5% | 1.9% | 2.8% |
+| pushed towards longshots, per match | 2.4% | 3.7% | 6.2% | 11.0% |
+| pushed towards longshots, by matchday | 2.6% | 2.6% | 2.9% | 3.3% |
+| too confident, per match | 3.1% | 3.8% | 6.2% | 9.7% |
+| too confident, by matchday | 0.9% | 1.1% | 1.4% | 1.4% |
+
+(2,000 records per cell, bound 5%, standard error about 0.5 points.) Settling a matchday at a time (`BatchMarketEProcess`, and `batches=` in the referee, the profit test, the calibration test and the edge map) holds the bound at every ρ, because each match's betting term has mean zero under the null whatever the others do (THEORY.md 5c). It costs almost nothing: with a real edge it detected 96.8% of the time against 97.9% per match at ρ = 0, with the same median of about 760 matches, and 96.2% against 97.1% at ρ = 0.3. Add a `batch` column (the matchday, or the kick-off date) to the CSV and `referee`, `report` and `edgemap` use it and say so.
+
 ### 4. A real betting record: 5,040 bets from a free Elo model
 
 ![Real bet log](figures/real_bet_log.png)
@@ -319,7 +334,7 @@ The pieces are established statistics, cited above. Closely related work: Choe a
 
 ## Limits
 
-- Validity assumes each forecast is fixed before its outcome and that, under the null, outcomes follow the market's fair price given the past. Within-matchday dependence between events is not modelled; the information test treats events as sequential in kick-off order.
+- Validity assumes each forecast is fixed before its outcome and that, under the null, outcomes follow the market's fair price given the past. Results inside one matchday may move together; give a `batch` column and every test except the late-edge detector stays valid whatever that dependence is (section 3e). Without it the tests treat events as sequential in kick-off order, which can give too many false alarms when results on a day move together.
 - The margin-robust null covers the de-vig families you give it (power, Shin, or both), with one member for the whole record or, with `max_changes=C`, a member that may switch up to C times. A bias that drifts more often than that, or depends on the match in a way none of the families describes, is outside the null, and the test could then reject because of the bookmaker, not the model. Each allowed switch costs power (section 2b).
 - The profit test uses the quoted odds and ignores limits, stake caps, account restrictions and odds moving after the forecast. Real profit is harder than this test.
 - The exact confidence sequence for the accuracy gain is valid for any distribution but wide; the asymptotic one is tight but only valid as n grows. With rare large gains it can be far too narrow early (section 6), so the referee calls accuracy from it only when the gains pass Cochran's rule (`gain_asymptotic_cs_trusted`).

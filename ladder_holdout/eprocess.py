@@ -353,6 +353,117 @@ class MarketEProcess:
 
 
 # ---------------------------------------------------------------- is the model honest about its own confidence?
+def batch_bounds(batches) -> np.ndarray:
+    """Start index of each batch, for labels that must stay together (a matchday, a kick-off date).
+
+    Rows of one batch must be consecutive; a label that comes back after another one is an error, because the
+    rows would then not be in time order by batch.
+    """
+    b = np.asarray(batches)
+    if b.ndim != 1 or len(b) == 0:
+        raise ValueError("batches must be one label per event")
+    change = np.flatnonzero(b[1:] != b[:-1]) + 1
+    starts = np.concatenate(([0], change))
+    labels = b[starts]
+    if len(set(labels.tolist())) != len(labels):
+        raise ValueError("each batch's rows must be consecutive (a batch label came back after another one)")
+    return starts
+
+
+@dataclass
+class BatchMarketEProcess:
+    """The information test, valid however the outcomes inside a batch depend on each other.
+
+    MarketEProcess multiplies one betting factor per event, which is a test martingale only if, under the null, each
+    outcome follows the market given everything before it, including the other results of the same matchday. Matches
+    played at the same time can move together (weather, a refereeing directive, a common shock), and a model that
+    leans the same way on every match of a day then gets false alarms (measured in experiments/matchday_dependence.py).
+
+    Here a batch of m events gets one factor, 1 + c * D, where D = mean over the batch of (p_i(y_i) / q_i(y_i) - 1).
+    Each term has mean 0 under the null member q whatever the dependence, so D does too; c runs from 0 up to
+    c_max = 1 / (-min possible D), which keeps the factor non-negative and is known before the batch. A mixture over
+    the share u = c / c_max is a test martingale for each null member; the reported evidence is the minimum over the
+    null family's members (universal inference without a likelihood, so no model of the dependence is needed).
+    For small edges the best c is about m times the single-event Kelly weight, so little power is lost when c_max
+    does not bind. With one event per batch and the point null it is the lambda mixture of MarketEProcess.
+    """
+
+    alpha: float = 0.05
+    null: NullFamily = field(default_factory=NullFamily.point)
+    shares: np.ndarray = field(default_factory=lambda: np.linspace(0.025, 0.975, 39))
+
+    def __post_init__(self) -> None:
+        if not 0 < self.alpha < 1:
+            raise ValueError("alpha must be in (0, 1)")
+        self.shares = np.asarray(self.shares, dtype=float)
+        if self.shares.min() <= 0 or self.shares.max() >= 1:
+            raise ValueError("shares must lie strictly between 0 and 1")
+        self.t = 0
+        self.batches = 0
+        self.log_e = 0.0
+        self.max_log_e = 0.0
+        self.path: list[float] = []
+        self._logW = None  # (G, U) log wealth per null member and share
+
+    def run(self, p_model, y, batches, odds=None, market_probs=None) -> np.ndarray:
+        """Whole batches in time order (call again with later batches). Returns the per-event log e path; inside a
+        batch the value stays at the previous batch's until the batch is complete."""
+        p = _check_probs(p_model)
+        y = np.asarray(y, dtype=int)
+        if p.ndim != 2 or len(p) != len(y) or (len(y) and (y.min() < 0 or y.max() >= p.shape[1])):
+            raise ValueError("need (n, K) model probabilities and n outcomes in range")
+        if len(y) == 0:
+            return np.asarray(self.path)
+        if (odds is None) == (market_probs is None):
+            raise ValueError("give exactly one of odds or market_probs")
+        q = self.null.probs(np.asarray(odds, float)) if odds is not None else _check_probs(market_probs)[None]
+        if q.shape[1:] != p.shape:
+            raise ValueError("model and market must have the same shape")
+        if np.shape(batches) != (len(y),):
+            raise ValueError("batches must be one label per event")
+        starts = batch_bounds(batches)
+        G, U = q.shape[0], len(self.shares)
+        if self._logW is None:
+            self._logW = np.zeros((G, U))
+        elif self._logW.shape[0] != G:
+            raise ValueError("keep to one kind of market input")
+        ratio = p[None] / np.maximum(q, 1e-300)  # (G, n, K)
+        idx = np.arange(len(y))
+        delta_y = ratio[:, idx, y] - 1.0  # (G, n)
+        delta_min = ratio.min(axis=2) - 1.0  # (G, n), the worst outcome for each event
+        ends = np.concatenate((starts[1:], [len(y)]))
+        logU = math.log(U)
+        for a, b in zip(starts, ends):
+            D = delta_y[:, a:b].mean(axis=1)  # (G,)
+            Dmin = delta_min[:, a:b].mean(axis=1)
+            cmax = 1.0 / np.maximum(-Dmin, 1e-12)
+            cmax = np.minimum(cmax, 1e6)
+            with np.errstate(divide="ignore"):
+                self._logW += np.log(np.maximum(1.0 + self.shares[None, :] * (cmax * D)[:, None], 0.0))
+            per_member = logsumexp(self._logW, axis=1) - logU
+            self.log_e = float(per_member.min())
+            self.max_log_e = max(self.max_log_e, self.log_e)
+            prev = self.path[-1] if self.path else 0.0
+            self.path.extend([prev] * (b - a - 1) + [self.log_e])
+            self.batches += 1
+        self.t += len(y)
+        return np.asarray(self.path)
+
+    @property
+    def anytime_p(self) -> float:
+        return min(1.0, math.exp(-self.max_log_e))
+
+    @property
+    def rejected(self) -> bool:
+        return self.max_log_e >= math.log(1.0 / self.alpha)
+
+    def summary(self) -> dict:
+        return {"events": self.t, "batches": self.batches, "log_e": self.log_e, "max_log_e": self.max_log_e,
+                "anytime_p": self.anytime_p, "rejected_at_alpha": self.rejected, "alpha": self.alpha,
+                "null_method": self.null.method, "null_size": len(self.null.params),
+                "note": "valid under any dependence between the outcomes of one batch"}
+
+
 @dataclass
 class CalibrationEProcess:
     """Anytime-valid test of "outcomes follow the model's own probabilities", aimed at over- and underconfidence.
@@ -422,18 +533,32 @@ class CalibrationEProcess:
         self._zero = ~np.any(self._delta != 0, axis=1)
         self._fsum = np.zeros((len(self._beta), K))
 
-    def run(self, p_model, y) -> np.ndarray:
-        """Feed events in time order; returns the log e-value path."""
+    def run(self, p_model, y, batches=None) -> np.ndarray:
+        """Feed events in time order; returns the log e-value path.
+
+        With `batches` (one label per event, a batch's rows consecutive) the test settles a batch at a time and stays
+        valid however the outcomes of one batch depend on each other: for each alternative member the batch factor is
+        1 + c * mean(p_alt(y) / p(y) - 1), with c up to the largest value that keeps it non-negative, mixed over
+        shares of that value (as in BatchMarketEProcess) and then over members with the same prior. The suggested
+        tempering and offsets still come from the per-event likelihood, as estimates; only the test changes.
+        Keep to one mode per object.
+        """
         y = np.asarray(y, dtype=int)
         if y.size == 0:
             return np.asarray(self.path)
         p = _check_probs(p_model)
         if p.ndim != 2 or len(p) != len(y) or y.min() < 0 or y.max() >= p.shape[1]:
             raise ValueError("need (n, K) model probabilities and n outcomes in range")
+        mode = "batch" if batches is not None else "event"
+        if getattr(self, "_mode", None) not in (None, mode):
+            raise ValueError("keep to one way of feeding events (with batches or without)")
+        self._mode = mode
         if self._K is None:
             self._build(p.shape[1])
         elif p.shape[1] != self._K:
             raise ValueError("number of outcomes changed between calls")
+        if batches is not None:
+            return self._run_batches(p, y, batches)
         self._psum += p.sum(axis=0)
         self._ycount += np.bincount(y, minlength=self._K)
         lp_all = np.log(np.clip(p, 1e-12, 1.0))  # (n, K)
@@ -453,6 +578,42 @@ class CalibrationEProcess:
         self.log_e = float(path[-1])
         self.max_log_e = max(self.max_log_e, float(path.max()))
         self.path.extend(path.tolist())
+        return np.asarray(self.path)
+
+    def _run_batches(self, p, y, batches) -> np.ndarray:
+        if np.shape(batches) != (len(y),):
+            raise ValueError("batches must be one label per event")
+        starts = batch_bounds(batches)
+        ends = np.concatenate((starts[1:], [len(y)]))
+        shares = np.linspace(0.025, 0.975, 39)
+        if not hasattr(self, "_blogw"):
+            self._prior = self._logw.copy()  # log prior weights, set by _build
+            self._blogw = np.zeros((len(self._beta), len(shares)))
+            self.batches = 0
+        self._psum += p.sum(axis=0)
+        self._ycount += np.bincount(y, minlength=self._K)
+        lp_all = np.log(np.clip(p, 1e-12, 1.0))
+        logU = math.log(len(shares))
+        for a, b in zip(starts, ends):
+            lp, yy = lp_all[a:b], y[a:b]
+            idx = np.arange(len(yy))
+            tl = self._beta[:, None, None] * lp[None] + self._delta[:, None, :]  # (G, m, K)
+            lz = logsumexp(tl, axis=2)
+            lr = tl - lz[:, :, None] - lp[None]  # log p_alt / p for every outcome
+            ll = lr[:, idx, yy]
+            self._fsum += np.exp(tl - lz[:, :, None]).sum(axis=1)
+            self._logw += ll.sum(axis=1)  # per-event likelihood: estimates only
+            D = np.expm1(ll).mean(axis=1)
+            Dmin = np.expm1(lr.min(axis=2)).mean(axis=1)
+            cmax = np.minimum(1.0 / np.maximum(-Dmin, 1e-12), 1e6)
+            with np.errstate(divide="ignore"):
+                self._blogw += np.log(np.maximum(1.0 + shares[None, :] * (cmax * D)[:, None], 0.0))
+            self.log_e = float(logsumexp(self._blogw + self._prior[:, None]) - logU)
+            self.max_log_e = max(self.max_log_e, self.log_e)
+            prev = self.path[-1] if self.path else 0.0
+            self.path.extend([prev] * (b - a - 1) + [self.log_e])
+            self.batches += 1
+        self.t += len(y)
         return np.asarray(self.path)
 
     def _posterior(self) -> np.ndarray:
@@ -486,6 +647,9 @@ class CalibrationEProcess:
         out = {"events": self.t, "log_e": self.log_e, "max_log_e": self.max_log_e, "anytime_p": self.anytime_p,
                "rejected_at_alpha": self.rejected, "beta_posterior_mean": b, "verdict": lean,
                "note": "null: outcomes follow the model's own probabilities; beta < 1 means flatten them"}
+        if getattr(self, "_mode", None) == "batch":
+            out["batches"] = self.batches
+            out["note"] += "; batch mode: valid under any dependence between the outcomes of one batch"
         if self._psum is not None and self.t:
             out["mean_model_prob"] = (self._psum / self.t).tolist()
             out["observed_rate"] = (self._ycount / self.t).tolist()
@@ -604,12 +768,21 @@ class KellyWealthEProcess:
     def __post_init__(self) -> None:
         self._grid = [(float(l), float(c)) for l in np.asarray(self.lambdas, float) for c in self.kelly_scale]
         self._logw = np.zeros(len(self._grid))
+        self._mode: str | None = None
+        self.batches = 0
         self.t = 0
         self.log_e = 0.0
         self.max_log_e = 0.0
         self.path: list[float] = []
 
+    def _set_mode(self, mode: str) -> None:
+        if self._mode is None:
+            self._mode = mode
+        elif self._mode != mode:
+            raise ValueError("keep to one way of feeding events (with batches or without)")
+
     def update(self, p_model, y: int, odds) -> float:
+        self._set_mode("event")
         p = _check_probs(p_model)
         o = np.asarray(odds, dtype=float)
         q = devig(o, self.reference)
@@ -627,8 +800,14 @@ class KellyWealthEProcess:
         self.path.append(self.log_e)
         return self.log_e
 
-    def run(self, p_model, y, odds) -> np.ndarray:
-        """Feed events in time order (vectorised; same numbers as calling update() for each event)."""
+    def run(self, p_model, y, odds, batches=None) -> np.ndarray:
+        """Feed events in time order (vectorised; same numbers as calling update() for each event).
+
+        With `batches` (one label per event, rows of a batch consecutive) the events of a batch are settled together
+        and the test stays valid however their results depend on each other: each bettor's batch factor is
+        1 + c * (mean net return of the batch's full-Kelly bets), with c up to the largest value that can never lose
+        the whole bankroll, mixed over shares of that value (as in BatchMarketEProcess). Keep to one mode per object.
+        """
         y = np.asarray(y, dtype=int)
         if y.size == 0:
             return np.asarray(self.path)
@@ -637,6 +816,9 @@ class KellyWealthEProcess:
         if p.ndim != 2 or o.shape != p.shape or len(y) != len(p) or y.min() < 0 or y.max() >= p.shape[1]:
             raise ValueError("need (n, K) model probabilities and odds and n outcomes in range")
         q = devig(o, self.reference)
+        self._set_mode("batch" if batches is not None else "event")
+        if batches is not None:
+            return self._run_batches(p, y, o, q, batches)
         idx = np.arange(len(y))
         steps = np.empty((len(self._grid), len(y)))
         cache: dict[float, tuple[np.ndarray, np.ndarray]] = {}
@@ -655,6 +837,35 @@ class KellyWealthEProcess:
         self.path.extend(path.tolist())
         return np.asarray(self.path)
 
+    def _run_batches(self, p, y, o, q, batches) -> np.ndarray:
+        if np.shape(batches) != (len(y),):
+            raise ValueError("batches must be one label per event")
+        starts = batch_bounds(batches)
+        lams, shares = np.asarray(self.lambdas, float), np.linspace(0.025, 0.975, 39)
+        if not hasattr(self, "_blogw"):
+            self._blogw = np.zeros((len(lams), len(shares)))
+        idx = np.arange(len(y))
+        net_y = np.empty((len(lams), len(y)))
+        net_min = np.empty((len(lams), len(y)))
+        for j, lam in enumerate(lams):
+            b = kelly_fractions_batch(lam * p + (1 - lam) * q, o)
+            net = b * o - b.sum(axis=1, keepdims=True)  # (n, K): net return of the full-Kelly bet if k wins
+            net_y[j], net_min[j] = net[idx, y], net.min(axis=1)
+        ends = np.concatenate((starts[1:], [len(y)]))
+        norm = math.log(self._blogw.size)
+        for a, b_ in zip(starts, ends):
+            D, Dmin = net_y[:, a:b_].mean(axis=1), net_min[:, a:b_].mean(axis=1)
+            cmax = np.minimum(1.0 / np.maximum(-Dmin, 1e-12), 1e6)
+            with np.errstate(divide="ignore"):
+                self._blogw += np.log(np.maximum(1.0 + shares[None, :] * (cmax * D)[:, None], 0.0))
+            self.log_e = float(logsumexp(self._blogw) - norm)
+            self.max_log_e = max(self.max_log_e, self.log_e)
+            prev = self.path[-1] if self.path else 0.0
+            self.path.extend([prev] * (b_ - a - 1) + [self.log_e])
+            self.batches += 1
+        self.t += len(y)
+        return np.asarray(self.path)
+
     @property
     def rejected(self) -> bool:
         return self.max_log_e >= math.log(1.0 / self.alpha)
@@ -664,6 +875,10 @@ class KellyWealthEProcess:
         return min(1.0, math.exp(-self.max_log_e))
 
     def summary(self) -> dict:
+        if self._mode == "batch":
+            return {"events": self.t, "batches": self.batches, "log_e": self.log_e, "max_log_e": self.max_log_e,
+                    "anytime_p": self.anytime_p, "rejected_at_alpha": self.rejected,
+                    "note": "batch mode: valid under any dependence between the results of one batch"}
         best = int(np.argmax(self._logw))
         return {"events": self.t, "log_e": self.log_e, "max_log_e": self.max_log_e, "anytime_p": self.anytime_p,
                 "rejected_at_alpha": self.rejected, "best_bettor": {"lambda": self._grid[best][0], "kelly_scale": self._grid[best][1],

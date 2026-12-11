@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from .eprocess import MarketEProcess, NullFamily, devig
+from .eprocess import BatchMarketEProcess, MarketEProcess, NullFamily, batch_bounds, devig
 from .multiple import e_bh
 
 FAV_CUTS = (0.45, 0.60)
@@ -59,7 +59,7 @@ def default_segments(p, q, names=None, periods=None) -> dict:
 
 def edge_map(model, outcomes, odds=None, market_probs=None, segments=None, alpha: float = 0.05,
              null: NullFamily | None = None, periods=None, names=None, min_events: int = 30,
-             all_weight: float = 0.5) -> dict:
+             all_weight: float = 0.5, batches=None) -> dict:
     """Information test per segment, certified with weighted e-BH. Returns rows sorted by evidence, and settings.
 
     segments: dict name -> boolean mask (length n), fixed before looking at results; default_segments() if None.
@@ -67,6 +67,8 @@ def edge_map(model, outcomes, odds=None, market_probs=None, segments=None, alpha
     all_weight: share of the error budget given to the whole-record row "all" (if present); the rest is split
     equally between the other segments. The default 0.5 keeps the overall test within a factor 2 of running it
     alone, so slicing never hides an edge that the whole record shows.
+    batches: one label per event (e.g. the matchday). Each segment's test then settles a batch's matches of that
+    segment together (BatchMarketEProcess), valid however results inside a batch depend on each other.
     """
     if not 0 <= all_weight < 1:
         raise ValueError("all_weight must be in [0, 1)")
@@ -90,6 +92,11 @@ def edge_map(model, outcomes, odds=None, market_probs=None, segments=None, alpha
         q = np.asarray(market_probs, dtype=float)
         q = q / q.sum(axis=1, keepdims=True)
         fam = NullFamily.point()
+    if batches is not None:
+        if np.shape(batches) != y.shape:
+            raise ValueError("batches must be one label per event")
+        batch_bounds(batches)  # checks that each batch's rows are consecutive
+        batches = np.asarray(batches)
     segs = default_segments(p, q, names, periods) if segments is None else dict(segments)
     rows = []
     for name, mask in segs.items():
@@ -103,13 +110,15 @@ def edge_map(model, outcomes, odds=None, market_probs=None, segments=None, alpha
             gain = np.log(np.clip(p[idx, y[idx]], 1e-12, 1)) - np.log(np.clip(q[idx, y[idx]], 1e-12, 1))
             row["log_loss_gain"] = float(gain.mean())
         if row["tested"]:
-            e = MarketEProcess(alpha=alpha, null=fam)
-            if o is not None:
-                e.run(p[mask], y[mask], odds=o[mask])
+            mk = {"odds": o[mask]} if o is not None else {"market_probs": q[mask]}
+            if batches is not None:
+                e = BatchMarketEProcess(alpha=alpha, null=fam)
+                e.run(p[mask], y[mask], batches[mask], **mk)
             else:
-                e.run(p[mask], y[mask], market_probs=q[mask])
+                e = MarketEProcess(alpha=alpha, null=fam)
+                e.run(p[mask], y[mask], **mk)
+                row["model_weight"] = e.lam_mean
             row["e_value"] = float(np.exp(min(e.log_e, 700.0)))
-            row["model_weight"] = e.lam_mean
         rows.append(row)
     names_ = [r["segment"] for r in rows]
     w = np.ones(len(rows))
@@ -121,4 +130,4 @@ def edge_map(model, outcomes, odds=None, market_probs=None, segments=None, alpha
         r["certified"] = bool(c)
     rows.sort(key=lambda r: (not r["certified"], -r["e_value"]))
     return {"alpha": alpha, "segments": len(rows), "null_method": fam.method, "null_size": len(fam.params),
-            "all_weight": all_weight, "rows": rows}
+            "all_weight": all_weight, "batched": batches is not None, "rows": rows}

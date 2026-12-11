@@ -49,3 +49,4 @@ Anytime-valid, tamper-evident proof of edge on top of the Ladder holdout.
 
 ## 0.1.0
 - Ladder holdout, SHA-256 commitment, hash-chained log, paired-difference gate, synthetic experiments.
+- Matchday dependence: `BatchMarketEProcess` and `batch_bounds`, plus batch modes for `KellyWealthEProcess.run(..., batches=)`, `CalibrationEProcess.run(..., batches=)`, `edge_map(..., batches=)` and `referee(..., batches=)` (accuracy intervals on batch means). One betting factor per batch, valid however the results inside a batch depend on each other (THEORY.md 5c). The CLI reads an optional `batch` column. `experiments/matchday_dependence.py`: with results joined by a common shock (Gaussian copula, ρ up to 0.6), the per-match test's false alarms reach 39% for a model with a home lean; settled by matchday the worst is 3.3%, and power is nearly unchanged.

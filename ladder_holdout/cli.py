@@ -90,7 +90,8 @@ def _load_referee(path: str, need_outcome: bool = True):
     cols = list(rows[0].keys())
     sfx = [c[len("model_"):] for c in cols if c.startswith("model_")]
     if len(sfx) < 2 or (need_outcome and "outcome" not in cols):
-        raise SystemExit("need an `outcome` column and at least two `model_<k>` columns (optional `period`, e.g. the season)")
+        raise SystemExit("need an `outcome` column and at least two `model_<k>` columns (optional `period`, e.g. the"
+                         " season, and `batch`, e.g. the matchday)")
     if all(f"odds_{k}" in cols for k in sfx):
         mk, kw = "odds_", "odds"
     elif all(f"market_{k}" in cols for k in sfx):
@@ -103,6 +104,8 @@ def _load_referee(path: str, need_outcome: bool = True):
     out = {kw: m}
     if "period" in cols:
         out["periods"] = [r["period"] for r in rows]
+    if "batch" in cols:
+        out["batches"] = [r["batch"] for r in rows]
     return p, y, out
 
 
@@ -174,6 +177,7 @@ def run_detect(path: str, null: str = "point", alpha: float = 0.05, horizon: int
     from .eprocess import NullFamily
     p, y, market = _load_referee(path)
     market.pop("periods", None)
+    market.pop("batches", None)  # the detector settles one event at a time
     fam = {"point": NullFamily.point, "power": NullFamily.power, "shin": NullFamily.shin, "robust": NullFamily.robust}[null]()
     if window is None and len(fam.params) > 1:
         window = 2000  # bounds time and memory for a composite null; still valid
@@ -377,6 +381,7 @@ def _main(argv=None) -> int:
         from .plan import plan
         p, _, market = _load_referee(a.csv, need_outcome=False)
         market.pop("periods", None)
+        market.pop("batches", None)
         r = plan(p, alpha=a.alpha, null=a.null, max_changes=a.max_changes, horizon=a.horizon, sims=a.sims,
                  strengths=[float(x) for x in a.strengths.split(",")], **market)
         print(f"plan for {r['horizon']} events ({r['events_given']} given), bar e = {1 / a.alpha:g}, null {r['null']},"
@@ -449,7 +454,9 @@ def _main(argv=None) -> int:
         return run_ledger(a)
     if a.cmd == "referee":
         r = run_referee(a.csv, a.null, a.alpha, a.max_changes)
-        print(f"{r['events']} events. Research output only, not advice.")
+        print(f"{r['events']} events" + (f" in {r['batches']} batches (the `batch` column): every test is valid however"
+                                         " results inside a batch depend on each other" if "batches" in r else "")
+              + ". Research output only, not advice.")
         print(r["verdict"])
         if a.json:
             json.dump(r, open(a.json, "w"), indent=1, default=float)

@@ -75,6 +75,38 @@ The referee names an outcome only when calibration is rejected, the data favour 
 
 The posterior mean of β under the uniform prior is reported as the tempering the record supports. The test can reject for a model with real information that is overconfident, and pass a model with no information that is calibrated (the market itself): it is a separate question from sections 1 to 5.
 
+## 5c. Results that move together inside a batch (`BatchMarketEProcess`, batch modes)
+
+Sections 1 to 5b multiply one factor per event, so they need each outcome to follow the null given everything
+before it, including the other results of the same matchday. Matches played at the same time can move together
+(weather, a refereeing directive, any common shock) while each still has the market's price as its own
+probability. Batch mode needs only that: within a batch B of m events the joint law may be anything, as long as
+each event's marginal, given the past batches, is the null's.
+
+**Claim.** Fix a null member q. For event i in B let δ_i = p_i(y_i) / q_i(y_i) − 1 and δ_i^min = min_k p_i(k) / q_i(k) − 1,
+and let D = (1/m) Σ_i δ_i, D^min = (1/m) Σ_i δ_i^min and c_max = 1 / (−D^min) (capped above). For a share u in (0, 1)
+the batch factor F_u = 1 + u c_max D is non-negative and E[F_u | past batches] = 1 under any joint law of the
+batch's outcomes with marginals q_i. So Π_B F_u is a test martingale over batches, the uniform mixture over u is one
+too, and the minimum over the null family's members is at most the true member's, which gives Ville's bound as in
+section 2.
+
+**Proof.** E[δ_i | past] = Σ_k q_i(k) p_i(k) / q_i(k) − 1 = 0 for each i, using only i's marginal; expectation is
+linear, so E[D | past] = 0 whatever the dependence between the δ_i. Each δ_i ≥ δ_i^min, so D ≥ D^min ≥ −1/c_max and
+F_u ≥ 1 − u > 0. c_max, p and q are fixed before the batch is played. ∎
+
+The same argument covers the profit test (δ_i is the net return of a full-Kelly bet at the quoted odds, whose mean is
+at most 0 under "no outcome has positive value", so the product is a supermartingale) and the calibration test
+(q is the model's own forecast and p one of the tempered or offset alternatives, mixed with the prior of 5b).
+For small edges the best u c_max is about m times the single-event Kelly weight, so little power is lost; with one
+event per batch and the point null the factor is the λ-mixture of section 1 with λ = u c_max.
+
+The accuracy intervals in batch mode treat each batch's mean gain as one observation. The exact betting CS needs
+only that these are bounded and that their conditional mean given the past batches is constant, so dependence
+inside a batch is allowed; the interval then covers the average over batches of the batch-mean gain.
+
+The edge map in batch mode runs `BatchMarketEProcess` inside each segment on that segment's part of each batch,
+which is still a batch of events with the null's marginals. The late-edge detector stays event by event.
+
 ## 6. Many models at once: false discovery rate
 
 A board receives models j = 1, 2, ... over time, each with its own null H_j and evidence. R is the number of certified models and V the number of certified true nulls; FDR = E[V / max(R, 1)].

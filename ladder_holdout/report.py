@@ -135,10 +135,12 @@ def _card(question: str, yes: bool, answer_yes: str, answer_no: str, detail: str
 
 def html_report(model, outcomes, odds=None, market_probs=None, *, title: str = "Model vs market", alpha: float = 0.05,
                 null: str = "robust", max_changes: int = 0, periods=None, source_bytes: bytes | None = None,
-                labels=None) -> str:
+                labels=None, batches=None) -> str:
     """Run the referee, edge map and late-edge detector and return one HTML page (a string).
 
     `labels` names the outcomes (e.g. ["home", "draw", "away"]) where the page mentions one.
+    `batches` (one label per event, e.g. the matchday) makes the referee and the edge map settle a batch at a time,
+    valid however results inside a batch depend on each other; the late-edge detector still reads event by event.
     """
     from . import __version__
 
@@ -148,9 +150,9 @@ def html_report(model, outcomes, odds=None, market_probs=None, *, title: str = "
     y = np.asarray(outcomes, int)
     mk = {"odds": np.asarray(odds, float)} if odds is not None else {"market_probs": np.asarray(market_probs, float)}
     r = referee(p, y, alpha=alpha, null=null, max_changes=max_changes, periods=periods, paths=True,
-                labels=labels, **mk)
+                labels=labels, batches=batches, **mk)
     fam = _FAMILIES[null]() if odds is not None else NullFamily.point()
-    em = edge_map(p, y, alpha=alpha, null=fam, periods=periods, **mk)
+    em = edge_map(p, y, alpha=alpha, null=fam, periods=periods, batches=batches, **mk)
     det = EdgeOnsetDetector(alpha=alpha, horizon=len(y), null=fam, window=2000 if len(fam.params) > 1 else None)
     det.run(p, y, **mk)
     ds = det.summary()
@@ -222,6 +224,9 @@ def html_report(model, outcomes, odds=None, market_probs=None, *, title: str = "
     else:
         det_txt = "No late-starting edge was detected."
     det_txt += f" Guarantee: {html.escape(ds['guarantee'])}."
+    if batches is not None:
+        det_txt += (" The detector reads one event at a time, so unlike the tests above it assumes the results inside"
+                    " a batch do not move together.")
 
     # reliability, descriptive: every (event, outcome) forecast pooled into fixed probability bands
     pn = p / p.sum(axis=1, keepdims=True)
@@ -270,14 +275,14 @@ match up to noise. This table only describes; the test is the card above.</p>
 <h2>All numbers</h2>
 <table><tbody>
 <tr><td>information: final e, max e, anytime p</td><td class=n>{_fmt_e(info['log_e'])}, {_fmt_e(info['max_log_e'])}, {info['anytime_p']:.3g}</td></tr>
-<tr><td>information: weight on the model inside the best bettor</td><td class=n>{info['lambda_posterior_mean']:.2f}</td></tr>
+{f"<tr><td>information: weight on the model inside the best bettor</td><td class=n>{info['lambda_posterior_mean']:.2f}</td></tr>" if "lambda_posterior_mean" in info else ""}
 {f"<tr><td>profit: final e, max e, anytime p</td><td class=n>{_fmt_e(prof['log_e'])}, {_fmt_e(prof['max_log_e'])}, {prof['anytime_p']:.3g}</td></tr>" if prof else ""}
 <tr><td>calibration: max e, anytime p, tempering the record supports</td><td class=n>{_fmt_e(cal['max_log_e'])}, {cal['anytime_p']:.3g}, {cal['beta_posterior_mean']:.2f}</td></tr>
 <tr><td>mean log loss: model, market</td><td class=n>{acc['mean_log_loss_model']:.4f}, {acc['mean_log_loss_market']:.4f}</td></tr>
 <tr><td>Diebold-Mariano p (fixed-sample, for comparison only)</td><td class=n>{acc['dm_p_two_sided']:.3g}</td></tr>
 <tr><td>late-edge detector: alarm at, onset estimate</td><td class=n>{ds['alarm_at'] or '-'}, {ds['onset_estimate'] or '-'}</td></tr>
 </tbody></table>
-<p class="foot">ladder-holdout {__version__}. Null family: {html.escape(null)}{f", up to {max_changes} changes" if max_changes else ""}.
+<p class="foot">ladder-holdout {__version__}. Null family: {html.escape(null)}{f", up to {max_changes} changes" if max_changes else ""}.{f" Settled in {r['batches']} batches, so the tests and the segment map hold however results inside a batch depend on each other." if batches is not None else ""}
 Input fingerprint (SHA-256): <code>{fp}</code>. Valid only if each forecast was fixed before its outcome; lock forecasts
 in advance with <code>ladder-holdout ledger</code> to prove it. Methods and proofs: THEORY.md.</p>
 </div><script type="application/json" id="lh-data">{json.dumps(data)}</script><script>{_JS}</script></body></html>"""
