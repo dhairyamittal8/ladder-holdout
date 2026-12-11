@@ -19,7 +19,7 @@ import math
 
 import numpy as np
 
-from .detect import EdgeOnsetDetector
+from .detect import detect
 from .dominance import _merged
 from .edgemap import edge_map
 from .eprocess import NullFamily
@@ -143,7 +143,7 @@ def html_report(model, outcomes, odds=None, market_probs=None, *, title: str = "
 
     `labels` names the outcomes (e.g. ["home", "draw", "away"]) where the page mentions one.
     `batches` (one label per event, e.g. the matchday) makes the referee and the edge map settle a batch at a time,
-    valid however results inside a batch depend on each other; the late-edge detector still reads event by event.
+    valid however results inside a batch depend on each other.
     """
     from . import __version__
 
@@ -155,16 +155,12 @@ def html_report(model, outcomes, odds=None, market_probs=None, *, title: str = "
         mk = {"odds": {str(b): np.asarray(v, float) for b, v in odds.items()}}
     else:
         mk = {"odds": np.asarray(odds, float)} if odds is not None else {"market_probs": np.asarray(market_probs, float)}
-    first = mk
-    if isinstance(mk.get("odds"), dict):
-        first = {"odds": next(iter(mk["odds"].values()))}  # the late-edge detector uses the first bookmaker
     r = referee(p, y, alpha=alpha, null=null, max_changes=max_changes, periods=periods, paths=True,
                 labels=labels, batches=batches, closing=closing, **mk)
     fam = _FAMILIES[null]() if odds is not None else NullFamily.point()
     em = edge_map(p, y, alpha=alpha, null=fam, periods=periods, batches=batches, **mk)
-    det = EdgeOnsetDetector(alpha=alpha, horizon=len(y), null=fam, window=2000 if len(fam.params) > 1 else None)
-    det.run(p, y, **first)
-    ds = det.summary()
+    ds = detect(p, y, alpha=alpha, null=fam, batches=batches,
+                window=2000 if len(fam.params) > 1 and batches is None else None, **mk)
     n = len(y)
 
     info, prof, acc = r["information"], r["profit"], r["accuracy"]
@@ -288,10 +284,9 @@ at least some of its matches beyond what luck explains, and its average points t
         det_txt = "No late-starting edge was detected."
     det_txt += f" Guarantee: {html.escape(ds['guarantee'])}."
     if books:
-        det_txt += f" The detector uses the first bookmaker's prices ({html.escape(next(iter(books)))})."
+        det_txt += " The alarm needs the model to beat every bookmaker."
     if batches is not None:
-        det_txt += (" The detector reads one event at a time, so unlike the tests above it assumes the results inside"
-                    " a batch do not move together.")
+        det_txt += " Like the tests above, it settles a batch at a time."
 
     # reliability, descriptive: every (event, outcome) forecast pooled into fixed probability bands
     pn = p / p.sum(axis=1, keepdims=True)

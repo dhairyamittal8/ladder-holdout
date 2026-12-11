@@ -105,7 +105,7 @@ only that these are bounded and that their conditional mean given the past batch
 inside a batch is allowed; the interval then covers the average over batches of the batch-mean gain.
 
 The edge map in batch mode runs `BatchMarketEProcess` inside each segment on that segment's part of each batch,
-which is still a batch of events with the null's marginals. The late-edge detector stays event by event.
+which is still a batch of events with the null's marginals. The late-edge detector settles by batch too (section 9).
 
 ## 5d. Several bookmakers (`referee(odds={book: odds, ...})`)
 
@@ -250,6 +250,8 @@ Let f_s^λ be the factor of section 1 for event s, and E_{j:t} = Σ_λ w_λ Π_{
 **Proof.** For one λ, S_t = Σ_{j≤t} Π_{s=j}^t f_s^λ satisfies S_t = (S_{t-1} + 1) f_t^λ, so E[S_t | F_{t-1}] = S_{t-1} + 1 under H_q: S_t − t is a martingale started at 0, and so is the λ-mixture M_t − t. By optional stopping at the bounded time τ ∧ n, E[M_{τ∧n}] = E[τ ∧ n] ≤ n. On {τ ≤ n}, M_{τ∧n} ≥ c, so P(τ ≤ n) ≤ n / c. Letting n grow, if E[τ] < ∞ then E[M_τ] = E[τ] by monotone convergence of E[τ ∧ n] and Fatou on the left (M ≥ 0), so c ≤ E[τ]. With a composite null, M_t is at most the statistic built from the true member's martingale factors, which gives the same bounds. Keeping only the last W restarts drops nonnegative terms, so it keeps the bounds. ∎
 
 With `horizon=n` the threshold is c = n / α, so the probability of any false alarm during the first n events is at most α, the same kind of guarantee as Ville's bound for the e-process from day one. The reported onset (the start of the strongest window at the alarm) is an estimate with no guarantee.
+
+**By batch, and against several bookmakers** (`BatchEdgeOnsetDetector`, `detect`). With batches, f_k is the batch factor of 5c, 1 + u c_max D_k, which has conditional mean at most 1 under each null member given the earlier batches, whatever the dependence inside batch k. For one u and the true member, S_k = (S_{k−1} + 1) f_k gives E[S_k | earlier batches] ≤ S_{k−1} + 1, so S_k − k is a supermartingale started at 0 and the argument above (with ≤ in place of =) gives P(τ ≤ n batches) ≤ n / c. The statistic is at most the u-average of these S_k (each restart takes the minimum over members, which is at most the true member's value), so the bound holds for it. With several bookmakers, the alarm uses min_b M_t^b. Under "some book b* is calibrated", min_b M_t^b ≤ M_t^{b*} for every t, so the alarm comes no earlier than b*'s alarm and P(τ ≤ n) ≤ n / c again.
 
 ## 10. What is not claimed
 

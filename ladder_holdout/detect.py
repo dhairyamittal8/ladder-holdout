@@ -193,3 +193,173 @@ class EdgeOnsetDetector:
             "guarantee": (f"P(false alarm within {self.horizon} events) <= {self.alpha}" if self.horizon is not None
                           else f"average run length under the null >= {self.threshold:g} events"),
         }
+
+
+@dataclass
+class BatchEdgeOnsetDetector:
+    """The late-edge alarm, settled a batch at a time, so results that move together inside a batch cannot raise it.
+
+    Each batch gets the betting factor of BatchMarketEProcess, 1 + u c_max D (mean at most 1 under each null member,
+    whatever the dependence inside the batch). The Shiryaev-Roberts statistic restarts at every batch:
+    M_k = sum over restarts j of the e-process from batch j to batch k (mixture over the share u, minimum over the
+    null members). M_k is at most mean_u S_k(u) for the true member, and S_k(u) - k is a supermartingale over
+    batches, so P(alarm within n batches) <= n / threshold (THEORY.md, section 9). `horizon` counts batches.
+    """
+
+    alpha: float = 0.05
+    horizon: int | None = None
+    threshold: float | None = None
+    null: NullFamily = field(default_factory=NullFamily.point)
+    shares: np.ndarray = field(default_factory=lambda: np.linspace(0.025, 0.975, 39))
+    window: int | None = None
+
+    def __post_init__(self) -> None:
+        if not 0 < self.alpha < 1:
+            raise ValueError("alpha must be in (0, 1)")
+        if (self.horizon is None) == (self.threshold is None):
+            raise ValueError("give exactly one of horizon or threshold")
+        if self.horizon is not None:
+            if self.horizon < 1:
+                raise ValueError("horizon must be >= 1")
+            self.threshold = self.horizon / self.alpha
+        if self.threshold <= 1:
+            raise ValueError("threshold must be > 1")
+        if self.window is not None and self.window < 1:
+            raise ValueError("window must be >= 1")
+        self.shares = np.asarray(self.shares, dtype=float)
+        if self.shares.min() <= 0 or self.shares.max() >= 1:
+            raise ValueError("shares must lie strictly between 0 and 1")
+        self._logW: np.ndarray | None = None  # (restarts, G, U)
+        self._starts: list[int] = []
+        self.t = 0
+        self.batches = 0
+        self.log_stat = -math.inf
+        self.path: list[float] = []
+        self.alarm_at: int | None = None
+        self.onset: int | None = None
+
+    @property
+    def log_threshold(self) -> float:
+        return math.log(self.threshold)
+
+    def run(self, p_model, y, batches, odds=None, market_probs=None) -> np.ndarray:
+        """Whole batches in time order (call again with later batches). Returns the per-event log M path; inside a
+        batch the value stays at the previous batch's until the batch is complete."""
+        from .eprocess import batch_bounds
+
+        p = _check_probs(p_model)
+        y = np.asarray(y, dtype=int)
+        if p.ndim != 2 or len(p) != len(y) or (len(y) and (y.min() < 0 or y.max() >= p.shape[1])):
+            raise ValueError("need (n, K) model probabilities and n outcomes in range")
+        if len(y) == 0:
+            return np.asarray(self.path)
+        if (odds is None) == (market_probs is None):
+            raise ValueError("give exactly one of odds or market_probs")
+        q = self.null.probs(np.asarray(odds, float)) if odds is not None else _check_probs(market_probs)[None]
+        if q.shape[1:] != p.shape:
+            raise ValueError("model and market must have the same shape")
+        if np.shape(batches) != (len(y),):
+            raise ValueError("batches must be one label per event")
+        starts = batch_bounds(batches)
+        ends = np.concatenate((starts[1:], [len(y)]))
+        G, U = q.shape[0], len(self.shares)
+        if self._logW is None:
+            self._logW = np.zeros((0, G, U))
+        elif self._logW.shape[1] != G:
+            raise ValueError("keep to one kind of market input")
+        ratio = p[None] / np.maximum(q, 1e-300)
+        idx = np.arange(len(y))
+        delta_y = ratio[:, idx, y] - 1.0
+        delta_min = ratio.min(axis=2) - 1.0
+        logU = math.log(U)
+        for a, b in zip(starts, ends):
+            D = delta_y[:, a:b].mean(axis=1)
+            cmax = np.minimum(1.0 / np.maximum(-delta_min[:, a:b].mean(axis=1), 1e-12), 1e6)
+            with np.errstate(divide="ignore"):
+                logf = np.log(np.maximum(1.0 + self.shares[None, :] * (cmax * D)[:, None], 0.0))  # (G, U)
+            self._logW = np.concatenate((self._logW, np.zeros((1, G, U))))
+            self._starts.append(self.t + int(a))
+            if self.window is not None and len(self._logW) > self.window:
+                self._logW, self._starts = self._logW[1:], self._starts[1:]
+            self._logW += logf[None]
+            per_start = (logsumexp(self._logW, axis=2) - logU).min(axis=1)  # (restarts,)
+            self.log_stat = float(logsumexp(per_start))
+            prev = self.path[-1] if self.path else -math.inf
+            self.path.extend([prev] * (b - a - 1) + [self.log_stat])
+            self.batches += 1
+            if self.alarm_at is None and self.log_stat >= self.log_threshold:
+                self.alarm_at = self.t + int(b) - 1
+                self.onset = self._starts[int(np.argmax(per_start))]
+        self.t += len(y)
+        return np.asarray(self.path)
+
+    @property
+    def alarmed(self) -> bool:
+        return self.alarm_at is not None
+
+    def summary(self) -> dict:
+        return {
+            "events": self.t,
+            "batches": self.batches,
+            "threshold": self.threshold,
+            "log_stat": self.log_stat,
+            "alarmed": self.alarmed,
+            "alarm_at": self.alarm_at,
+            "onset_estimate": self.onset,
+            "guarantee": (f"P(false alarm within {self.horizon} batches) <= {self.alpha}" if self.horizon is not None
+                          else f"average run length under the null >= {self.threshold:g} batches"),
+        }
+
+
+def detect(p_model, y, odds=None, market_probs=None, batches=None, alpha: float = 0.05, horizon: int | None = None,
+           null: NullFamily | None = None, window: int | None = None) -> dict:
+    """The late-edge detector on a whole record, with every kind of market input the referee takes.
+
+    odds may be a dict {bookmaker: odds}: one detector per bookmaker, and the alarm sounds only when every one of
+    them is above the threshold (the minimum of the statistics). Under "some bookmaker is calibrated" the minimum is
+    at most that bookmaker's statistic, so the false-alarm bound holds unchanged. batches settles a batch at a time
+    (BatchEdgeOnsetDetector), and horizon then counts batches. horizon defaults to the length of the record.
+    Returns the summary, plus `path` (per event) and, with several bookmakers, `books` and `hardest_book`.
+    """
+    p = np.asarray(p_model, float)
+    y = np.asarray(y, int)
+    null = null if null is not None else NullFamily.point()
+    if (odds is None) == (market_probs is None):
+        raise ValueError("give exactly one of odds or market_probs")
+    if batches is not None:
+        from .eprocess import batch_bounds
+        n_units = len(batch_bounds(batches))
+    else:
+        n_units = len(y)
+    horizon = horizon or n_units
+
+    def one(market: dict):
+        if batches is not None:
+            d = BatchEdgeOnsetDetector(alpha=alpha, horizon=horizon, null=null, window=window)
+            d.run(p, y, batches, **market)
+        else:
+            d = EdgeOnsetDetector(alpha=alpha, horizon=horizon, null=null, window=window)
+            d.run(p, y, **market)
+        return d
+
+    if not isinstance(odds, dict):
+        d = one({"odds": odds} if odds is not None else {"market_probs": market_probs})
+        return d.summary() | {"path": np.asarray(d.path)}
+    if not odds:
+        raise ValueError("odds dict is empty")
+    dets = {str(b): one({"odds": np.asarray(o, float)}) for b, o in odds.items()}
+    paths = np.vstack([np.asarray(d.path) for d in dets.values()])
+    path = paths.min(axis=0)
+    first = next(iter(dets.values()))
+    out = first.summary()
+    hit = np.flatnonzero(path >= first.log_threshold)
+    names = list(dets)
+    hard = names[int(np.argmin(paths[:, -1]))]
+    out.update({"log_stat": float(path[-1]), "alarmed": bool(hit.size), "alarm_at": None, "onset_estimate": None,
+                "books": names, "hardest_book": hard, "path": path})
+    if hit.size:
+        at = int(hit[0])
+        lead = names[int(np.argmin(paths[:, at]))]  # the last bookmaker to cross: its onset estimate is used
+        out["alarm_at"] = at
+        out["onset_estimate"] = dets[lead].onset
+    return out

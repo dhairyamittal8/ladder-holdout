@@ -198,20 +198,17 @@ def run_edgemap(path: str, null: str = "robust", alpha: float = 0.05) -> dict:
 
 def run_detect(path: str, null: str = "point", alpha: float = 0.05, horizon: int | None = None,
                window: int | None = None) -> dict:
-    from .detect import EdgeOnsetDetector
+    from .detect import detect
     from .eprocess import NullFamily
     p, y, market = _load_referee(path)
     market.pop("periods", None)
-    market.pop("batches", None)  # the detector settles one event at a time
     market.pop("closing", None)
-    if isinstance(market.get("odds"), dict):
-        market["odds"] = next(iter(market["odds"].values()))  # the first bookmaker
     fam = {"point": NullFamily.point, "power": NullFamily.power, "shin": NullFamily.shin, "robust": NullFamily.robust}[null]()
-    if window is None and len(fam.params) > 1:
+    if window is None and len(fam.params) > 1 and "batches" not in market:
         window = 2000  # bounds time and memory for a composite null; still valid
-    d = EdgeOnsetDetector(alpha=alpha, horizon=horizon or len(y), null=fam, window=window)
-    d.run(p, y, **market)
-    return d.summary() | {"null": null, "window": window}
+    r = detect(p, y, alpha=alpha, horizon=horizon, null=fam, window=window, **market)
+    r.pop("path")
+    return r | {"null": null, "window": window}
 
 
 def run_verify(path: str, require_anchors: bool = False, as_of: str | None = "now",
@@ -448,7 +445,10 @@ def _main(argv=None) -> int:
         return 0
     if a.cmd == "detect":
         r = run_detect(a.csv, a.null, a.alpha, a.horizon, a.window)
-        print(f"{r['events']} events, {r['guarantee']}. Research output only, not advice.")
+        print(f"{r['events']} events" + (f" in {r['batches']} batches (settled a batch at a time)" if "batches" in r
+                                         else "")
+              + (f", against each of {len(r['books'])} bookmakers (hardest {r['hardest_book']})" if "books" in r else "")
+              + f", {r['guarantee']}. Research output only, not advice.")
         if r["alarmed"]:
             print(f"  ALARM at event {r['alarm_at']}: the model started beating the market, "
                   f"most likely from about event {r['onset_estimate']} (an estimate)")

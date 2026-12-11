@@ -1,0 +1,40 @@
+{
+ "reps": 1000,
+ "matches": 4560,
+ "matchday_size": 10,
+ "alpha": 0.05,
+ "change_at": 2280,
+ "table": {
+  "0.0": {
+   "false/per event": 0.016,
+   "false/by matchday": 0.006,
+   "late edge found/per event": 0.991,
+   "delay/per event": 810.0,
+   "early alarm/per event": 0.003,
+   "late edge found/by matchday": 0.988,
+   "delay/by matchday": 889.0,
+   "early alarm/by matchday": 0.002
+  },
+  "0.3": {
+   "false/per event": 0.501,
+   "false/by matchday": 0.018,
+   "late edge found/per event": 0.987,
+   "delay/per event": 823.0,
+   "early alarm/per event": 0.006,
+   "late edge found/by matchday": 0.989,
+   "delay/by matchday": 879.0,
+   "early alarm/by matchday": 0.002
+  },
+  "0.6": {
+   "false/per event": 0.791,
+   "false/by matchday": 0.024,
+   "late edge found/per event": 0.99,
+   "delay/per event": 828.5,
+   "early alarm/per event": 0.002,
+   "late edge found/by matchday": 0.986,
+   "delay/by matchday": 899.0,
+   "early alarm/by matchday": 0.002
+  }
+ },
+ "seconds": 275.8
+}
