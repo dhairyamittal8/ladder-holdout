@@ -27,6 +27,7 @@ It does not find edges and it is not betting advice. Its job is to tell you chea
 ```bash
 pip install -e ".[dev]"
 pytest -q                                          # 129 tests
+python examples/tour.py                            # the v0.4 API in one page: referee, leaderboard, edge map, detector
 python examples/proof_of_edge.py                   # lock forecasts, settle, certify, then try 4 ways to cheat
 ladder-holdout verify examples/out/certificate.json --require-anchors
 python examples/make_demo_csv.py                   # a simulated sharp model, in the CSV format below
@@ -203,7 +204,7 @@ The day-one test is valid but misses four late edges out of five within the run.
 
 The closing price was well calibrated on exactly the bets this model chose, so the losses are not bad luck against a mispriced market: the model picks outcomes the market had right. A bettor watching the ROI band after every bet could have stopped at bet 2,811, when it first excluded zero, with a conclusion that is valid despite the watching.
 
-Sliced by price (`experiments/real_bet_slices.py`, `results/real_bet_slices.json`), no slice wins more often than the close says: ROI runs from -4.4% on odds below 2 to -28.6% on odds of 5 and above, the final e-values are all below 0.08, and e-BH certifies nothing. The favourites slice is the instructive one. Its evidence touched e = 18.7 at one point, just short of 20, before falling back to 0.07; someone checking five slices after every bet, at the single-test bar, was one lucky week from announcing an edge on favourites that the full record shows is not there.
+Sliced by price (`experiments/real_bet_slices.py`, `results/real_bet_slices.json`), no slice wins more often than the close says: ROI runs from -4.4% on odds below 2 to -28.6% on odds of 5 and above, the final e-values are all below 0.08, and e-BH certifies nothing. The favourites slice is the instructive one. Its evidence touched e = 18.7 at one point, just short of 20, before falling back to 0.07; someone checking five slices after every bet, at the single-test bar, came close to announcing an edge on favourites that the full record shows is not there.
 
 ### 5. Proof of edge, and four ways to cheat it
 

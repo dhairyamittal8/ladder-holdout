@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "ladder-holdout"
 version = "0.4.0"
-description = "Holdout oracle for autonomous research agents: committed labels, Ladder and paired-difference gates, hash-chained query log."
+description = "Anytime-valid proof of edge against betting and prediction markets: e-processes with a margin-robust null, FDR-controlled leaderboards, edge maps, change detection and a tamper-evident ledger; plus the Ladder holdout oracle."
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
