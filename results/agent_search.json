@@ -1,0 +1,31 @@
+{
+ "synthetic": true,
+ "reps": 500,
+ "variants": 200,
+ "tilt_sd": 0.03,
+ "matches_backtest": 2280,
+ "matches_forward": 2280,
+ "worlds": {
+  "null": {
+   "naive": 0.322,
+   "bonferroni": 0.0,
+   "spa": 0.012,
+   "dsr": 0.0,
+   "forward": 0.0,
+   "pbo": 0.5183412698412697,
+   "picked_real_idea": 0.0,
+   "in_sample_gain": 0.0009955833214756792
+  },
+  "edge": {
+   "naive": 0.864,
+   "bonferroni": 0.216,
+   "spa": 0.32,
+   "dsr": 0.03,
+   "forward": 0.876,
+   "pbo": 0.2501507936507936,
+   "picked_real_idea": 0.956,
+   "in_sample_gain": 0.0028995141277290094
+  }
+ },
+ "seconds": 937.4
+}

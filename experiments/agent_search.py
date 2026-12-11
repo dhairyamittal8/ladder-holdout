@@ -39,6 +39,7 @@ REPS = int(sys.argv[1]) if len(sys.argv) > 1 else 200
 M = 200
 SEASONS = 6  # per period; the forward period is another 6 seasons
 BOOT = 400
+TILT = 0.03  # small tweaks, as real "ideas" usually are: each costs little in expectation, so luck can make one look good
 
 
 def logloss(p, y):
@@ -59,13 +60,13 @@ def variants(market, home, away, rng, m):
         kind = rng.integers(3)
         z = lm.copy()
         if kind == 0:  # "these teams are underrated"
-            eff = rng.normal(0, 0.12, n_teams)
+            eff = rng.normal(0, TILT, n_teams)
             z[:, 0] += eff[home] - eff[away]
             z[:, 2] += eff[away] - eff[home]
         elif kind == 1:  # "draws / home wins are mispriced"
-            z += rng.normal(0, 0.06, 3)[None, :]
+            z += rng.normal(0, TILT / 2, 3)[None, :]
         else:  # "favourites are under/over-priced": temperature tilt
-            z *= 1 + rng.normal(0, 0.06)
+            z *= 1 + rng.normal(0, TILT / 2)
         out.append(softmax(z))
     return out
 
@@ -103,7 +104,7 @@ def one_rep(seed: int, world: str) -> dict:
 
 def main() -> None:
     t0 = time.time()
-    out = {"synthetic": True, "reps": REPS, "variants": M, "matches_backtest": 380 * SEASONS, "matches_forward": 380 * SEASONS, "worlds": {}}
+    out = {"synthetic": True, "reps": REPS, "variants": M, "tilt_sd": TILT, "matches_backtest": 380 * SEASONS, "matches_forward": 380 * SEASONS, "worlds": {}}
     for world in ("null", "edge"):
         rows = [one_rep(s, world) for s in range(REPS)]
         summ = {k: float(np.mean([r[k] for r in rows])) for k in rows[0]}
