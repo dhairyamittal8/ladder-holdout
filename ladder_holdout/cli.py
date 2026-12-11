@@ -3,6 +3,11 @@
     ladder-holdout gate predictions.csv --kind 1x2 --out gate_log.json   # one-shot paired gate (below)
     ladder-holdout referee forecasts.csv [--null power|robust] [--max-changes 3] [--json out.json] # three-question anytime-valid referee
     ladder-holdout verify certificate.json                                # check a proof-of-edge certificate offline
+    ladder-holdout ledger init book.json --model elo --null robust        # a proof-of-edge ledger kept on disk
+    ladder-holdout ledger commit book.json --csv forecasts.csv            # event_id,starts_at,model_<k>... (before kick-off)
+    ladder-holdout ledger settle book.json --csv results.csv              # event_id,outcome,odds_<k> or market_<k>
+    ladder-holdout ledger anchor book.json [--where "git commit 1a2b3c"]  # print the head / record where you published it
+    ladder-holdout ledger status|certify book.json [--out cert.json]
 
 referee CSV: one row per event, in time order. Columns `outcome` (0..K-1), `model_<k>` for each outcome k, and
 either `odds_<k>` (decimal odds, margin included) or `market_<k>` (fair probabilities, e.g. an exchange mid),
@@ -102,6 +107,81 @@ def run_verify(path: str, require_anchors: bool = False) -> tuple[bool, str]:
     return v.ok, "\n".join(lines)
 
 
+def _floats(text: str) -> list[float]:
+    return [float(x) for x in text.split(",") if x.strip()]
+
+
+def run_ledger(a) -> int:
+    """`ladder-holdout ledger ...`: a proof-of-edge ledger kept on disk across many sessions."""
+    from pathlib import Path
+
+    from .eprocess import NullFamily
+    from .ledger import PrecommitLedger
+
+    path = Path(a.ledger)
+    if a.action == "init":
+        if path.exists():
+            raise SystemExit(f"{path} already exists; refusing to overwrite a ledger")
+        fam = {"point": NullFamily.point(), "power": NullFamily.power(), "shin": NullFamily.shin(),
+               "robust": NullFamily.robust()}[a.null]
+        led = PrecommitLedger(model_name=a.model, alpha=a.alpha, null=fam, max_changes=a.max_changes)
+        led.save(path)
+        print(f"new ledger {path} (secrets in {path.with_suffix('.secrets.json')}: keep that file private)")
+        print(f"genesis head {led.head}: publish it now, so this ledger cannot later be swapped for a luckier one")
+        return 0
+    led = PrecommitLedger.load(path)
+    if a.action == "commit":
+        rows = _csv_rows(a.csv) if a.csv else [{"event_id": a.event, "starts_at": a.starts_at, "probs": _floats(a.probs)}]
+        for r in rows:
+            rec = led.commit(r["event_id"], r["probs"], starts_at=r["starts_at"])
+            print(f"committed {rec.event_id}: {rec.digest}")
+    elif a.action == "settle":
+        rows = _csv_rows(a.csv) if a.csv else [{"event_id": a.event, "outcome": a.outcome,
+                                                "odds": _floats(a.odds) if a.odds else None,
+                                                "market": _floats(a.market) if a.market else None}]
+        for r in rows:
+            led.settle(r["event_id"], int(r["outcome"]), odds=r.get("odds"), market_probs=r.get("market"))
+            print(f"settled {r['event_id']}")
+    elif a.action == "anchor":
+        if a.where:
+            led.note_anchor(a.where)
+            print(f"recorded anchor of head {led.entries[-1]['anchored_head']} at {a.where!r}")
+        else:
+            print(led.anchor())
+            return 0
+    elif a.action == "status":
+        s = led.summary()
+        print(f"{s['events']} settled, {s['pending']} pending; e-value {s['e_value']:.4g}, anytime p {s['anytime_p']:.4g},"
+              f" log-loss gain CS [{s['gain_cs_log_loss'][0]:+.4f}, {s['gain_cs_log_loss'][1]:+.4f}]; head {led.head}")
+        return 0
+    elif a.action == "certify":
+        cert = led.certificate()
+        json.dump(cert, open(a.out, "w"), indent=1)
+        print(f"certificate written to {a.out}; check it with: ladder-holdout verify {a.out}")
+        return 0
+    led.save(path)
+    return 0
+
+
+def _csv_rows(path: str) -> list[dict]:
+    """event_id, starts_at, model_<k>... for commits; event_id, outcome, odds_<k> or market_<k> for settlements."""
+    out = []
+    for r in csv.DictReader(open(path, newline="")):
+        row = {"event_id": r["event_id"]}
+        sfx = [c[len("model_"):] for c in r if c.startswith("model_")]
+        if sfx:
+            row["probs"] = [float(r[f"model_{k}"]) for k in sfx]
+            row["starts_at"] = r["starts_at"]
+        if "outcome" in r:
+            row["outcome"] = int(r["outcome"])
+            odds = [c for c in r if c.startswith("odds_")]
+            mk = [c for c in r if c.startswith("market_")]
+            row["odds"] = [float(r[c]) for c in odds] if odds else None
+            row["market"] = [float(r[c]) for c in mk] if mk else None
+        out.append(row)
+    return out
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="ladder-holdout")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -121,7 +201,25 @@ def main(argv=None) -> int:
     vf = sub.add_parser("verify", help="recompute and check a proof-of-edge certificate")
     vf.add_argument("certificate")
     vf.add_argument("--require-anchors", action="store_true", help="fail unless every commitment was anchored before its event")
+    lg = sub.add_parser("ledger", help="keep a proof-of-edge ledger on disk: init, commit, settle, anchor, status, certify")
+    lg.add_argument("action", choices=["init", "commit", "settle", "anchor", "status", "certify"])
+    lg.add_argument("ledger", help="ledger JSON file (its secrets live next to it in <name>.secrets.json)")
+    lg.add_argument("--model", default="model")
+    lg.add_argument("--null", choices=["point", "power", "shin", "robust"], default="power")
+    lg.add_argument("--max-changes", type=int, default=0)
+    lg.add_argument("--alpha", type=float, default=0.05)
+    lg.add_argument("--csv", help="commit or settle many events from a CSV")
+    lg.add_argument("--event")
+    lg.add_argument("--probs", help="comma-separated forecast, e.g. 0.5,0.3,0.2")
+    lg.add_argument("--starts-at", help="ISO time the event starts, e.g. 2027-01-05T20:00:00+00:00")
+    lg.add_argument("--outcome", type=int)
+    lg.add_argument("--odds", help="comma-separated decimal odds, margin included")
+    lg.add_argument("--market", help="comma-separated fair prices")
+    lg.add_argument("--where", help="for anchor: where the current head was published (records it in the chain)")
+    lg.add_argument("--out", default="certificate.json")
     a = ap.parse_args(argv)
+    if a.cmd == "ledger":
+        return run_ledger(a)
     if a.cmd == "referee":
         r = run_referee(a.csv, a.null, a.alpha, a.max_changes)
         print(f"{r['events']} events. Research output only, not advice.")

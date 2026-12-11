@@ -2,7 +2,7 @@
 
 **A referee for "my model beats the market" claims that cannot be fooled by peeking, by trying many models, by choosing how to strip the bookmaker's margin, or by quietly deleting the losses.**
 
-Version 0.4 adds an anytime-valid, tamper-evident proof-of-edge system on top of the original Ladder holdout oracle (still here, described in the second half). Everything is numpy-only, free, and tested (102 tests, CI on Python 3.10 and 3.12).
+Version 0.4 adds an anytime-valid, tamper-evident proof-of-edge system on top of the original Ladder holdout oracle (still here, described in the second half). Everything is numpy-only, free, and tested (104 tests, CI on Python 3.10 and 3.12).
 
 ## In plain English
 
@@ -26,7 +26,7 @@ It does not find edges and it is not betting advice. Its job is to tell you chea
 
 ```bash
 pip install -e ".[dev]"
-pytest -q                                          # 102 tests
+pytest -q                                          # 104 tests
 python examples/proof_of_edge.py                   # lock forecasts, settle, certify, then try 4 ways to cheat
 ladder-holdout verify examples/out/certificate.json --require-anchors
 python examples/make_demo_csv.py                   # a simulated sharp model, in the CSV format below
@@ -50,6 +50,20 @@ information: YES (anytime p 0.0375, max e 26.7, model weight 0.84, null union wi
 ```
 
 From Python: `from ladder_holdout import referee, PrecommitLedger, verify_certificate, MarketEProcess`.
+
+**Keeping a real ledger.** The ledger lives in two files: a public chain you can publish at any time and a private secrets file holding forecasts that are not revealed yet.
+
+```bash
+ladder-holdout ledger init book.json --model my-elo --null robust      # prints the genesis head: publish it
+ladder-holdout ledger commit book.json --csv this_weekend.csv          # event_id,starts_at,model_h,model_d,model_a
+ladder-holdout ledger anchor book.json                                 # print the head; push or post it somewhere public
+ladder-holdout ledger anchor book.json --where "github.com/me/book commit 1a2b3c"
+ladder-holdout ledger settle book.json --csv results.csv               # event_id,outcome,odds_h,odds_d,odds_a
+ladder-holdout ledger status book.json
+ladder-holdout ledger certify book.json --out cert.json && ladder-holdout verify cert.json --require-anchors
+```
+
+Every load re-checks every hash and re-scores every settlement, so an edited file is refused. Publishing the genesis head before the first commit is what stops a forecaster from running ten ledgers and showing you the luckiest.
 
 ## Results
 

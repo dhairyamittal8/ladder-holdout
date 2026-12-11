@@ -165,6 +165,69 @@ class PrecommitLedger:
         return {"version": CERT_VERSION, "model": self.model_name, "issued_at": issued_at or _now(), "head": self.head,
                 "entries": [dict(e) for e in self.entries], "claimed": self.summary()}
 
+    # ---------------------------------------------------------------- persistence (a ledger that lives for months)
+
+    def save(self, path, secrets_path=None) -> None:
+        """Write the public chain to `path` and the unrevealed forecasts and nonces to `secrets_path`
+        (default: path with suffix .secrets.json). Publish the first file whenever you like; keep the second private
+        until every event in it has been settled."""
+        from pathlib import Path
+
+        path = Path(path)
+        secrets_path = Path(secrets_path) if secrets_path else path.with_suffix(".secrets.json")
+        pending = {eid: {"probs": v[0], "nonce": v[1]} for eid, v in self._secret.items() if eid not in self._settled}
+        _atomic_write(path, {"version": CERT_VERSION, "model": self.model_name, "head": self.head, "entries": self.entries})
+        _atomic_write(secrets_path, {"head_at_save": self.head, "pending": pending})
+
+    @classmethod
+    def load(cls, path, secrets_path=None) -> "PrecommitLedger":
+        """Rebuild a ledger from save(): every hash is re-checked and every settlement re-scored on the way in."""
+        from pathlib import Path
+
+        path = Path(path)
+        secrets_path = Path(secrets_path) if secrets_path else path.with_suffix(".secrets.json")
+        d = json.loads(path.read_text())
+        entries = d["entries"]
+        if not entries or entries[0].get("kind") != "genesis":
+            raise ValueError("ledger file has no genesis entry")
+        g = entries[0]
+        led = cls(model_name=g["model"], alpha=g["alpha"], null=NullFamily.from_json(g["null"]), clip_p=g["clip_p"],
+                  max_changes=int(g.get("max_changes", 0)))
+        if led.entries[0]["hash"] != g["hash"]:
+            raise ValueError("genesis entry does not match its settings")
+        sec = json.loads(secrets_path.read_text())["pending"] if secrets_path.exists() else {}
+        for e in entries[1:]:
+            body = {k: v for k, v in e.items() if k not in ("i", "prev", "hash")}
+            kind = body.get("kind")
+            if kind == "commit":
+                eid = body["event_id"]
+                if eid in sec:
+                    led._secret[eid] = (sec[eid]["probs"], sec[eid]["nonce"])
+                led._commits[eid] = led._append(body)
+            elif kind == "settle":
+                if body["event_id"] not in led._commits:
+                    raise ValueError(f"settlement without commitment: {body['event_id']}")
+                led.settle(body["event_id"], body["outcome"], odds=body.get("odds"), market_probs=body.get("market_probs"),
+                           probs=body["probs"], nonce_hex=body["nonce"])
+            else:
+                led._append(body)
+            if led.entries[-1]["hash"] != e["hash"]:
+                raise ValueError(f"hash mismatch at entry {e.get('i')}: the file was edited")
+        if led.head != d["head"]:
+            raise ValueError("ledger head does not match the chain")
+        return led
+
+
+def _atomic_write(path, obj) -> None:
+    import os
+    import tempfile
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name, suffix=".tmp")
+    with os.fdopen(fd, "w") as f:
+        json.dump(obj, f, indent=1)
+    os.replace(tmp, path)
+
 
 @dataclass
 class Verification:

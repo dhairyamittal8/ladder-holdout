@@ -6,6 +6,7 @@ Anytime-valid, tamper-evident proof of edge on top of the Ladder holdout.
 - `KellyWealthEProcess`: margin-inclusive profit test with exact multi-outcome Kelly bettors at the quoted odds. `bet_log_eprocess` for a bet record against the closing price.
 - `BettingCS` (hedged-capital confidence sequence, endpoints rounded outward), `betting_cs_batch` (vectorised over many sequences), `asymptotic_cs` (time-uniform CLT).
 - `referee()` and `ladder-holdout referee`: information, profit and accuracy as three separate anytime-valid answers; accuracy is also checked against every de-vig member at once (intersection-union lower bound), so a better margin removal is not called "more accurate".
+- `PrecommitLedger.save` / `.load` (public chain and private secrets in separate files, every hash re-checked on load) and `ladder-holdout ledger init|commit|settle|anchor|status|certify` for a ledger kept over months.
 - `PrecommitLedger` / `verify_certificate` (`ledger.py`) and `ladder-holdout verify`: commit-reveal SHA-256 forecasts, hash chain, anchors (`--require-anchors`), dropped-event and reorder checks, evidence recomputed from the file alone.
 - Batch inference: Diebold-Mariano with HAC and HLN, stationary bootstrap with automatic block length, White Reality Check, Hansen SPA, model confidence set (`inference.py`); CORP decomposition and calibration test (`calibration.py`); PSR, DSR, MinTRL, PBO by CSCV (`sharpe.py`); special functions checked against scipy (`_special.py`).
 - `ThresholdoutHoldout` (Dwork et al. 2015) with the same commitment and log as the Ladder.
