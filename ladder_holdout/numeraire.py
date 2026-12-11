@@ -17,7 +17,8 @@ sum_k q_{t,g}(k) E_t(k) <= 1 for every member g. A payoff with expectation at mo
 expectation at most 1 under every mixture, so E_t is an e-value for the whole hull, and the product over events is
 a test supermartingale under H_hull whatever the adversary does. By duality E_t = r_t / q*_t, where q*_t is the
 reverse information projection of r_t on the hull (Grunwald, de Heide and Koolen, 2024): the null distribution
-closest to the bettor's belief. When r_t is inside the hull, E_t = 1 and nothing is bet.
+closest to the bettor's belief. When r_t is inside the hull, E_t = 1 and nothing is bet. A fraction 1 + lam (E_t - 1)
+is the numeraire for the belief lam r_t + (1 - lam) q*_t, so one solve per event serves a whole grid of lam.
 
 The optimisation has K unknowns (the outcomes) and one linear constraint per member, so it is solved for all events
 at once by a barrier Newton method. The final payoff is divided by max(1, max_g q_g . E) so the constraint holds
@@ -73,9 +74,9 @@ def numeraire(r: np.ndarray, q_members: np.ndarray, steps: int = 6) -> np.ndarra
 class HullEProcess:
     """The information test against the per-match hull null (see the module docstring).
 
-    The bettor's belief is r_t = lambda p_t + (1 - lambda) q_ref_t (q_ref: proportional de-vig), and the evidence is
-    the average over a grid of lambda of the products of numeraire payoffs, each a test supermartingale under the
-    null. With `batches`, a batch of events gets one factor 1 + u c_max D, where D is the batch mean of
+    The bettor stakes a fraction lambda of the numeraire payoff for the model, 1 + lambda (E_t - 1), which is the
+    numeraire for the belief lambda p_t + (1 - lambda) pi*_t (pi*_t: the model's projection on the hull), and the
+    evidence is the average over a grid of lambda of the products, each a test supermartingale under the null. With `batches`, a batch of events gets one factor 1 + u c_max D, where D is the batch mean of
     (E_t(y_t) - 1) with E_t the numeraire for the model itself: each term has mean at most 0 under every hull member
     whatever the dependence inside the batch, so the factor is valid as in BatchMarketEProcess (mixture over u).
     """
@@ -164,20 +165,15 @@ class HullEProcess:
         self.path.extend(path.tolist())
         return np.asarray(self.path)
 
-    def _event_logs(self, p, y, Q, q_ref) -> np.ndarray:
-        """log E_t(y_t) for every belief lam p + (1 - lam) q_ref, shape (lambdas, n); all beliefs in one solve."""
-        n, L = len(y), len(self.lambdas)
-        live = self.lambdas > 0.0  # lam = 0 is the market's own price, inside the hull: nothing to bet
-        logs = np.zeros((L, n))
-        lam = self.lambdas[live][:, None, None]
-        if lam.size:
-            r = np.maximum(lam * p[None] + (1.0 - lam) * q_ref[None], 1e-12)
-            r = (r / r.sum(axis=2, keepdims=True)).reshape(-1, p.shape[1])
-            QQ = np.broadcast_to(Q[:, None], (Q.shape[0], lam.size, n, p.shape[1])).reshape(Q.shape[0], -1, p.shape[1])
-            E = numeraire(r, QQ).reshape(lam.size, n, p.shape[1])
-            with np.errstate(divide="ignore"):
-                logs[live] = np.log(E[:, np.arange(n), y])
-        return logs
+    def _event_logs(self, p, y, Q, q_ref=None) -> np.ndarray:
+        """log of 1 + lam (E_t(y_t) - 1) for every lam, shape (lambdas, n), with E_t the numeraire for the model.
+
+        1 + lam (E_t - 1) is the numeraire for the belief lam p_t + (1 - lam) pi*_t, where pi*_t is the projection of
+        p_t on the hull (THEORY.md 3b), so one solve per event serves every lam."""
+        r = np.maximum(p, 1e-12)
+        e_y = numeraire(r / r.sum(axis=1, keepdims=True), Q)[np.arange(len(y)), y]
+        with np.errstate(divide="ignore"):
+            return np.log(np.maximum(1.0 + self.lambdas[:, None] * (e_y[None] - 1.0), 0.0))
 
     def _advance(self, p, y: int, q_null, q_ref, period=None) -> float:
         """One event from already-checked inputs (the Leaderboard's interface): q_null (G, K), q_ref (K,)."""

@@ -53,9 +53,15 @@ H_hull: "for every t there is a distribution π_t in the convex hull of {q_{g,t}
 
 The code makes the constraint hold exactly: after the solver it divides E_t by max(1, max_g q_{g,t} · E_t). So validity does not depend on how well the optimisation below converged, only power does.
 
-**Claim 2 (which E_t).** For a belief r_t (here r_t = λ p_t + (1 − λ) q_ref,t, one product per λ on a grid of 11), the E_t that maximises the expected log growth Σ_k r_{t,k} log E_k under those constraints is E_k = r_k / π*_k, where π* is the reverse information projection of r onto the hull, π* = argmin_{π ∈ hull} KL(r ‖ π). The growth is KL(r ‖ π*). If r is in the hull, E = 1 and nothing is bet.
+**Claim 2 (which E_t).** For a belief r_t, the E_t that maximises the expected log growth Σ_k r_{t,k} log E_k under those constraints is E_k = r_k / π*_k, where π* is the reverse information projection of r onto the hull, π* = argmin_{π ∈ hull} KL(r ‖ π). The growth is KL(r ‖ π*). If r is in the hull, E = 1 and nothing is bet.
 
 **Proof.** This is the numeraire e-variable of Larsson, Ramdas and Ruf for a finite outcome space. The problem is concave with linear constraints, so the KKT conditions hold at the optimum: r_k / E_k = Σ_g μ_g q_{g,k} with μ ≥ 0 and μ_g = 0 for slack constraints. Multiplying by E_k and summing over k gives 1 = Σ_g μ_g (q_g · E) = Σ_g μ_g, so π* := Σ_g μ_g q_g is in the hull and E_k = r_k / π*_k. For any π in the hull, KL(r ‖ π) − KL(r ‖ π*) = Σ_k r_k log(π*_k / π_k) = −Σ_k r_k log(π_k E_k / r_k) ≥ −log Σ_k π_k E_k = −log(π · E) ≥ 0 by Jensen and the constraint. So π* is the KL projection, and the optimal growth is Σ_k r_k log E_k = KL(r ‖ π*) (Grünwald, de Heide and Koolen, 2024, call π* the RIPr). ∎
+
+**Claim 3 (fractions).** If E is the numeraire for r and π* = r / E its projection, then for every λ in [0, 1] the fraction 1 + λ (E − 1) is the numeraire for the belief λ r + (1 − λ) π*.
+
+**Proof.** It is feasible: q_g · (λ E + (1 − λ) 1) = λ q_g · E + (1 − λ) ≤ 1. The multipliers μ of Claim 2 satisfy the KKT conditions for the new belief: (λ r_k + (1 − λ) π*_k) / (λ E_k + 1 − λ) = π*_k (λ E_k + 1 − λ) / (λ E_k + 1 − λ) = π*_k = Σ_g μ_g q_{g,k}, and every constraint with μ_g > 0 is still tight, because q_g · E = 1 and q_g · 1 = 1 there. ∎
+
+So the code solves one problem per event, for the model's own p_t, and mixes the products of 1 + λ (E_t − 1) over λ in {0, 0.1, ..., 1} (a universal portfolio over the betting fraction). The belief it shrinks towards is the model's own projection on the hull, not the proportional price; on 12 simulated leagues this gave the same evidence as shrinking towards the proportional price (mean final log e 7.50 against 7.51) at a tenth of the cost.
 
 The solver is a log-barrier Newton method on the primal problem, vectorised over events (barrier weights 1e-2 down to 1e-9, six Newton steps each). On simulated 3-outcome football markets its growth is within 2e-5 nats per event of a 40-step solve (7e-7 on average); `tests/test_numeraire.py` checks it against brute force for K = 2.
 

@@ -318,7 +318,7 @@ class HullOnsetDetector:
 
     The factors are numeraire e-variables, whose conditional mean is at most 1 under every distribution in the hull,
     so the Shiryaev-Roberts sum S_t = (S_{t-1} + 1) f_t, one per belief, keeps E[S_t] <= t and the guarantee of
-    EdgeOnsetDetector holds unchanged. Event mode mixes beliefs r = lam p + (1 - lam) q_ref over `lambdas`; with
+    EdgeOnsetDetector holds unchanged. Event mode mixes the fractions f = 1 + lam (E_t - 1) over `lambdas`; with
     batches (one factor 1 + u c D per batch, as in HullEProcess) it mixes over `shares` and horizon counts batches.
     """
 
@@ -398,12 +398,10 @@ class HullOnsetDetector:
         self._mode = mode
         idx = np.arange(len(y))
         if mode == "event":
-            logf = np.empty((len(self.lambdas), len(y)))
-            for j, lam in enumerate(self.lambdas):
-                r = np.maximum(lam * p + (1.0 - lam) * q_ref, 1e-12)
-                r /= r.sum(axis=1, keepdims=True)
-                with np.errstate(divide="ignore"):
-                    logf[j] = np.log(numeraire(r, Q)[idx, y])
+            r = np.maximum(p, 1e-12)
+            e_y = numeraire(r / r.sum(axis=1, keepdims=True), Q)[idx, y]
+            with np.errstate(divide="ignore"):
+                logf = np.log(np.maximum(1.0 + self.lambdas[:, None] * (e_y[None] - 1.0), 0.0))
             for i in range(len(y)):
                 self._sr(logf[:, i], self.t + i, self.t + i, self.t + i)
                 self.path.append(self.log_stat)

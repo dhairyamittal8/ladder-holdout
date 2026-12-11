@@ -175,23 +175,17 @@ def test_edge_map_per_match():
 
 def test_hull_detector_is_the_sum_over_restarts():
     from ladder_holdout.detect import HullOnsetDetector
-    from ladder_holdout.eprocess import devig
     true, y, mk = _world(n=60)
     odds = 1 / (mk * 1.05)
     fam = NullFamily.power()
     d = HullOnsetDetector(horizon=60, null=fam)
     path = d.run(true, y, odds=odds)
-    Q, q_ref = np.maximum(fam.probs(odds), 1e-12), devig(odds, "multiplicative")
-    idx = np.arange(len(y))
-    logs = []
-    for lam in d.lambdas:
-        r = lam * true + (1 - lam) * q_ref
-        r /= r.sum(axis=1, keepdims=True)
-        logs.append(np.log(numeraire(r, Q)[idx, y]))
-    logs = np.array(logs)
+    Q = np.maximum(fam.probs(odds), 1e-12)
+    e_y = numeraire(true, Q)[np.arange(len(y)), y]
+    logs = np.array([np.log(1 + lam * (e_y - 1)) for lam in d.lambdas])
     for t in (0, 17, 59):
         per_lam = [np.exp([logs[j, s:t + 1].sum() for s in range(t + 1)]).sum() for j in range(len(d.lambdas))]
-        assert path[t] == pytest.approx(math.log(np.mean(per_lam)), abs=1e-9)
+        assert path[t] == pytest.approx(math.log(np.mean(per_lam)), abs=1e-7)
 
 
 def test_detect_per_match_finds_a_late_edge_and_ignores_reshading():
@@ -266,3 +260,17 @@ def test_plan_per_match():
     assert rows[0.0]["information"]["chance_of_yes"] <= 0.1
     plain = plan(true, odds=odds, null="power", sims=30, horizon=1200)
     assert rows[1.0]["growth_per_event"] <= {x["strength"]: x for x in plain["rows"]}[1.0]["growth_per_event"] + 1e-9
+
+
+def test_a_fraction_of_the_numeraire_is_the_numeraire_of_the_mixed_belief():
+    """1 + lam (E - 1) solves the problem for the belief lam r + (1 - lam) pi*, pi* = r / E (THEORY.md 3b)."""
+    r, Q = _random(30, 6, 3, seed=8)
+    E = numeraire(r, Q, steps=12)
+    pi = r / E
+    for lam in (0.2, 0.7):
+        mixed = lam * r + (1 - lam) * pi
+        direct = numeraire(mixed / mixed.sum(axis=1, keepdims=True), Q, steps=12)
+        frac = 1 + lam * (E - 1)
+        g_direct = (mixed * np.log(direct)).sum(axis=1)
+        g_frac = (mixed * np.log(frac)).sum(axis=1)
+        assert np.all(g_frac >= g_direct - 1e-5)

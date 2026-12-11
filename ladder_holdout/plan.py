@@ -109,11 +109,10 @@ def plan(model, odds=None, market_probs=None, *, alpha: float = 0.05, null: str 
             raise ValueError("per_match already allows a change on every match; leave max_changes at 0")
         from .numeraire import numeraire
         hull_lams = np.linspace(0.0, 1.0, 11)
-        Q = np.maximum(fam.probs(o), 1e-12)
-        hull_log = np.zeros((len(hull_lams), horizon, k))  # log E_t(k) for each belief, the same in every simulation
-        for j, lam in enumerate(hull_lams[1:], start=1):
-            r = np.maximum(lam * p + (1 - lam) * q, 1e-12)
-            hull_log[j] = np.log(numeraire(r / r.sum(axis=1, keepdims=True), Q))
+        r = np.maximum(p, 1e-12)
+        E = numeraire(r / r.sum(axis=1, keepdims=True), np.maximum(fam.probs(o), 1e-12))
+        with np.errstate(divide="ignore"):  # log of each fraction's payoff, the same in every simulation
+            hull_log = np.log(np.maximum(1.0 + hull_lams[:, None, None] * (E[None] - 1.0), 0.0))
     rows = []
     for s in strengths:
         s = float(s)

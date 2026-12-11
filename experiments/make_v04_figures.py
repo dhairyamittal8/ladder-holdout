@@ -360,10 +360,58 @@ def every_price() -> None:
     plt.close(fig)
 
 
+def per_match() -> None:
+    """Runs 0-19 of experiments/per_match_null.py's per-match worlds: evidence paths of three nulls."""
+    sys.path.insert(0, str(ROOT / "experiments"))
+    import per_match_null as pm
+
+    from ladder_holdout.numeraire import HullEProcess
+
+    runs = 20
+    fig, axes = plt.subplots(1, 2, figsize=(8.6, 3.5), sharey=True)
+    for seed in range(runs):
+        rng = np.random.default_rng(seed)
+        lg = simulate_league(20, pm.SEASONS, seed=seed)
+        n = len(lg.y)
+        fair = noisy_forecast(lg.true_probs, 0.12, seed=seed + 1)
+        odds = pm.quote(fair, rng.uniform(0.95, 1.25, n))
+        y0 = pm.draw_outcomes(fair, seed=seed + 2)
+        model = noisy_forecast(lg.true_probs, 0.06, seed=seed + 5)
+        y1 = pm.draw_outcomes(lg.true_probs, seed=seed + 4)
+        x = np.arange(n)
+        for ax, p, y, rival, rcol in ((axes[0], fair, y0, 0, ORANGE), (axes[1], model, y1, 10, INK2)):
+            ep = MarketEProcess(null=NullFamily.power(), max_changes=rival)
+            ax.plot(x, ep.run(p, y, odds=odds) / math.log(10), color=rcol, lw=0.6, alpha=0.55)
+            ax.plot(x, HullEProcess(null=NullFamily.power()).run(p, y, odds=odds) / math.log(10), color=BLUE, lw=0.6,
+                    alpha=0.7)
+    for ax in axes:
+        ax.axhline(LOG20 / math.log(10), color=INK, lw=0.8, ls="--")
+        ax.set_xlabel("match")
+        ax.set_xlim(0, n)
+    axes[0].set_ylim(-1.5, 6)
+    axes[0].set_ylabel("log10 e-value")
+    axes[0].set_title("No information, bookmaker re-shades every match", loc="left", fontsize=9)
+    axes[1].set_title("Real model against the same bookmaker", loc="left", fontsize=9)
+    axes[0].text(n * 0.02, 5.4, "one theta for the whole record:\nfalse alarm in 39% of 200 leagues", color=ORANGE,
+                 fontsize=7.5, va="top")
+    axes[0].text(n * 0.02, -1.0, "per-match hull: 0%", color=BLUE, fontsize=7.5)
+    axes[1].text(n * 0.02, 5.4, "per-match hull: proven in 95%", color=BLUE, fontsize=7.5, va="top")
+    axes[1].text(n * 0.55, -1.0, "10 switches allowed: 25.5%", color=INK2, fontsize=7.5)
+    axes[0].text(n * 0.98, LOG20 / math.log(10) + 0.12, "e = 20", color=INK, fontsize=7.5, ha="right")
+    fig.suptitle(f"Evidence paths, {runs} simulated leagues of 4,560 matches each", fontsize=9.5, x=0.01, ha="left")
+    fig.tight_layout()
+    fig.savefig(FIG / "per_match.png", dpi=170)
+    plt.close(fig)
+
+
 if __name__ == "__main__":
+    if sys.argv[1:] == ["per_match"]:
+        per_match()
+        sys.exit(0)
     if sys.argv[1:] == ["every_price"]:
         every_price()
         sys.exit(0)
+    per_match()
     every_price()
     report_chart()
     edge_onset()

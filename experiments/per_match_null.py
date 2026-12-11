@@ -42,8 +42,8 @@ from ladder_holdout.eprocess import MarketEProcess, NullFamily, devig  # noqa: E
 from ladder_holdout.numeraire import HullEProcess  # noqa: E402
 from ladder_holdout.simulate import draw_outcomes, noisy_forecast, simulate_league  # noqa: E402
 
-REPS = int(sys.argv[1]) if len(sys.argv) > 1 else 200
-PROCS = int(sys.argv[2]) if len(sys.argv) > 2 else 4
+REPS = int(sys.argv[1]) if len(sys.argv) > 1 and sys.argv[1].isdigit() else 200
+PROCS = int(sys.argv[2]) if len(sys.argv) > 2 and sys.argv[2].isdigit() else 4
 SEASONS = 12
 SEASON_LEN = 380
 MARGIN = 0.05

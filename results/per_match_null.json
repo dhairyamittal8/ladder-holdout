@@ -27,19 +27,19 @@
    "power_drift10": 0.0
   },
   "edge_per_match": {
-   "hull_power": 0.955,
-   "hull_robust": 0.945,
+   "hull_power": 0.95,
+   "hull_robust": 0.95,
    "power": 1.0,
    "power_drift3_season": 0.98,
    "power_drift10": 0.255
   },
   "edge_constant": {
-   "hull_power": 0.925,
-   "hull_robust": 0.92,
+   "hull_power": 0.92,
+   "hull_robust": 0.925,
    "power": 0.99,
    "power_drift3_season": 0.94,
    "power_drift10": 0.13
   }
  },
- "seconds": 1899.1
+ "seconds": 211.1
 }
