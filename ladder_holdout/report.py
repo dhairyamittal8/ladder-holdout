@@ -135,7 +135,7 @@ def _card(question: str, yes: bool, answer_yes: str, answer_no: str, detail: str
 
 def html_report(model, outcomes, odds=None, market_probs=None, *, title: str = "Model vs market", alpha: float = 0.05,
                 null: str = "robust", max_changes: int = 0, periods=None, source_bytes: bytes | None = None,
-                labels=None, batches=None) -> str:
+                labels=None, batches=None, closing=None) -> str:
     """Run the referee, edge map and late-edge detector and return one HTML page (a string).
 
     `labels` names the outcomes (e.g. ["home", "draw", "away"]) where the page mentions one.
@@ -156,7 +156,7 @@ def html_report(model, outcomes, odds=None, market_probs=None, *, title: str = "
     if isinstance(mk.get("odds"), dict):
         first = {"odds": next(iter(mk["odds"].values()))}  # the late-edge detector uses the first bookmaker
     r = referee(p, y, alpha=alpha, null=null, max_changes=max_changes, periods=periods, paths=True,
-                labels=labels, batches=batches, **mk)
+                labels=labels, batches=batches, closing=closing, **mk)
     fam = _FAMILIES[null]() if odds is not None else NullFamily.point()
     em = edge_map(p, y, alpha=alpha, null=fam, periods=periods, batches=batches, **mk)
     det = EdgeOnsetDetector(alpha=alpha, horizon=len(y), null=fam, window=2000 if len(fam.params) > 1 else None)
@@ -214,6 +214,14 @@ def html_report(model, outcomes, odds=None, market_probs=None, *, title: str = "
                        f" {100 * flag['observed']:.1f}% of the time, so it {flag['direction'][:-1]}s that outcome.")
     cards.append(_card("Is it honest about its own confidence?", cal["rejected_at_alpha"],
                        cal["verdict"].capitalize(), "No evidence it is off", html.escape(cal_detail), yes_cls="warn"))
+    cl = r.get("closing_line")
+    if cl is not None:
+        cards.append(_card("Does the price move its way before kick-off?", cl["rejected_at_alpha"], "Yes, shown", "Not shown",
+                           html.escape(f"Evidence peaked at e = {_fmt_e(cl['max_log_e'])} (anytime p = {_p(cl['anytime_p'])})"
+                                       f" against a market whose fair price is a martingale until the close."
+                                       f" {100 * cl['share_moving_towards_model']:.0f}% of prices moved the model's way, and"
+                                       f" the fair price of its top pick moved {100 * cl['mean_clv_top_pick']:+.2f}% on"
+                                       " average. This needs no results.")))
 
     series = [("information", "--series-1", np.asarray(r["paths"]["information"]))]
     if r["paths"]["profit"] is not None:

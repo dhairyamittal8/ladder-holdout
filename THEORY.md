@@ -125,6 +125,27 @@ on an event that null is impossible (the prices together guarantee a profit), an
 In the edge map each segment's e-value is the minimum over books, an e-value for "at least one book is calibrated on
 this segment" by the same argument at the fixed final time.
 
+## 5e. Does the price move towards the model? (`ClosingLineEProcess`)
+
+Null: the market's fair price is a martingale from the time of the forecast to the close, E[q_close,i | F_open,i] =
+q_open,i, where F_open,i holds everything up to event i's opening price and the model's forecast (and, with batches,
+everything before the batch). Let s_i = (p_i − q_open,i) / max_k |p_ik − q_open,ik| (0 if the model agrees with the
+price), x_i = s_i · (q_close,i − q_open,i) and m_i = min_k s_ik − s_i · q_open,i.
+
+**Claim.** For a batch B with mean move X = mean_{i∈B} x_i and M = mean_{i∈B} m_i, c_max = 1/(−M) and u in (0, 1), the
+factor 1 + u c_max X is non-negative and has conditional mean 1 under the null, whatever the joint law of the closing
+prices in the batch. So the mixture over u of the products is a test martingale and Ville's inequality applies.
+
+**Proof.** x_i is linear in q_close,i, so E[x_i | F] = s_i · (E[q_close,i | F] − q_open,i) = 0, and so E[X | F] = 0.
+Any closing price lies in the simplex, whose corners are the unit vectors e_k, and a linear function is smallest at a
+corner: x_i ≥ min_k s_i · (e_k − q_open,i) = m_i. So X ≥ M = −1/c_max and the factor is at least 1 − u > 0. s_i, m_i and
+c_max are fixed at the open. ∎
+
+The null fixes only the mean of the closing price, so a payoff linear in it is the only kind whose expectation is
+known, and c_max is the largest stake that can never go negative: the test bets as hard as the null allows. The null
+can fail without any skill if the market drifts predictably (favourites shortening through the week), so the
+summary reports the size of the move as well as the evidence.
+
 ## 6. Many models at once: false discovery rate
 
 A board receives models j = 1, 2, ... over time, each with its own null H_j and evidence. R is the number of certified models and V the number of certified true nulls; FDR = E[V / max(R, 1)].

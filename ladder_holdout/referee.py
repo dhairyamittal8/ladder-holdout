@@ -29,6 +29,7 @@ from .eprocess import (
     BatchMarketEProcess,
     BettingCS,
     CalibrationEProcess,
+    ClosingLineEProcess,
     KellyWealthEProcess,
     MarketEProcess,
     NullFamily,
@@ -47,7 +48,7 @@ def _log_loss(p: np.ndarray, y: np.ndarray, clip: float) -> np.ndarray:
 
 def referee(model, outcomes, odds=None, market_probs=None, alpha: float = 0.05, clip_p: float = 0.01,
             null: str = "power", max_changes: int = 0, periods=None, paths: bool = False, labels=None,
-            batches=None) -> dict:
+            batches=None, closing=None) -> dict:
     """Run the four-question referee on (n, K) model probabilities, outcomes in 0..K-1 and the market.
 
     Rows must be in time order and the model's row t must have been fixed before outcome t was known.
@@ -64,6 +65,9 @@ def referee(model, outcomes, odds=None, market_probs=None, alpha: float = 0.05, 
     evidence is the running minimum over books, each with the full de-vig family; accuracy is checked against every
     member of every book), and the profit test bets at the best price across the books (line shopping). The first
     bookmaker is the reference for the averages.
+    `closing` (n, K) adds a fifth answer, "does the market move towards the model?": closing odds when `odds` are
+    given (the odds are then the prices at forecast time), closing fair prices with `market_probs`. It needs no results
+    (ClosingLineEProcess).
     `batches` (one label per row, for example the matchday or the kick-off date; a batch's rows consecutive) settles
     the events of a batch together, so every test stays valid however the results of one batch depend on each other
     (a common shock, weather, a refereeing directive). The information, profit and calibration tests then use one
@@ -157,6 +161,17 @@ def referee(model, outcomes, odds=None, market_probs=None, alpha: float = 0.05, 
                      "books": {b: float(e.max_log_e) for b, e in eps.items()}, "hardest_book": hard})
         info.pop("lambda_posterior_mean", None)
         out["information"] = info
+
+    if closing is not None:
+        if book_odds is not None:
+            raise ValueError("closing prices work with one bookmaker's odds")
+        c = np.asarray(closing, dtype=float)
+        if c.shape != p.shape or not np.isfinite(c).all():
+            raise ValueError("closing must be (n, K) like the model")
+        q_close = devig(c, "multiplicative") if o is not None else c / c.sum(axis=1, keepdims=True)
+        cl = ClosingLineEProcess(alpha=alpha)
+        cl.run(p, q, q_close, batches=batches)
+        out["closing_line"] = cl.summary()
 
     if o is not None:
         kw = KellyWealthEProcess(alpha=alpha)
@@ -317,4 +332,10 @@ def _verdict(r: dict) -> str:
                      f" asymptotic {fam['lower_asymptotic']:+.4f}")
     if calline:
         lines.append(calline)
+    cl = r.get("closing_line")
+    if cl is not None:
+        lines.append(("closing line: YES, the market moved towards the model" if cl["rejected_at_alpha"]
+                      else "closing line: not shown")
+                     + f" (anytime p {_p(cl['anytime_p'])}; {100 * cl['share_moving_towards_model']:.0f}% of prices moved"
+                       f" its way; the top pick's fair price moved {100 * cl['mean_clv_top_pick']:+.2f}% on average)")
     return "\n".join(lines)

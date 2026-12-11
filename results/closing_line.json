@@ -1,0 +1,29 @@
+{
+ "alpha": 0.05,
+ "reps": 2000,
+ "matches_per_record": 1520,
+ "false_alarms": {
+  "the opening price": 0.0,
+  "opening price plus noise": 0.026,
+  "pushed towards longshots": 0.0415,
+  "pushed towards favourites": 0.035
+ },
+ "power": {
+  "closing line": {
+   "detected": 1.0,
+   "median_events": 76,
+   "p80_events": 83
+  },
+  "information vs the opening price": {
+   "detected": 0.996,
+   "median_events": 323,
+   "p80_events": 544
+  },
+  "information vs the closing price": {
+   "detected": 0.5005,
+   "median_events": 834,
+   "p80_events": 1201
+  }
+ },
+ "seconds": 328.9
+}

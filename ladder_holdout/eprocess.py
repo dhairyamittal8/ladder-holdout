@@ -747,6 +747,105 @@ def kelly_fractions_batch(belief, odds) -> np.ndarray:
 
 
 @dataclass
+class ClosingLineEProcess:
+    """Does the market move towards the model? An anytime-valid closing-line-value test.
+
+    Professional bettors judge a model by closing line value (CLV): whether the price moves its way between the
+    moment it bets and kick-off. It needs no results, so it reacts far faster than any test on outcomes. Null: the
+    market's fair price is a martingale between the two times, E[q_close | everything at the open] = q_open (an
+    efficient market). For event i the model's lean is s_i = (p_i - q_open,i) / max_k |p_ik - q_open,ik| in [-1, 1]^K,
+    fixed at the open, and the move is x_i = s_i . (q_close,i - q_open,i), which has mean 0 under the null. Wherever
+    the close lands in the simplex, x_i >= m_i = min_k s_ik - s_i . q_open,i, known at the open; so 1 + c x_i >= 0 for
+    c <= c_max = 1 / -m_i. A batch of events (one per batch by default) gets 1 + u c_max mean(x), with c_max from the
+    batch's mean m, which is valid however the moves inside a batch depend on each other; the mixture over shares u
+    in (0, 1) is a test martingale and Ville's inequality bounds the chance of ever reaching 1/alpha. A payoff that
+    is linear in the closing price is the only kind whose mean the null fixes, so c_max is as far as one can bet.
+
+    It answers a different question from MarketEProcess: a model can predict where the price goes (and so get better
+    prices than the close) without the close being beatable, and the null can fail because of predictable drift in
+    the market (favourites shortening every week) rather than skill; the summary reports the average move either way.
+    """
+
+    alpha: float = 0.05
+    shares: np.ndarray = field(default_factory=lambda: np.linspace(0.025, 0.975, 39))
+
+    def __post_init__(self) -> None:
+        self.shares = np.asarray(self.shares, dtype=float)
+        if self.shares.min() <= 0 or self.shares.max() >= 1:
+            raise ValueError("shares must lie strictly between 0 and 1")
+        self._logw = np.zeros(len(self.shares))
+        self.t = 0
+        self.batches = 0
+        self.log_e = 0.0
+        self.max_log_e = 0.0
+        self.path: list[float] = []
+        self._x: list[float] = []
+        self._fav_clv: list[float] = []
+        self.cs = BettingCS(alpha=self.alpha, lo=-2.0, hi=2.0)
+
+    @staticmethod
+    def moves(p_model, q_open, q_close, worst: bool = False):
+        """x_i, the move of the fair price in the direction of the model's lean (positive = towards the model).
+        With worst=True also m_i, the smallest x_i any closing price could give (known at the open)."""
+        p, qo, qc = _check_probs(p_model), _check_probs(q_open), _check_probs(q_close)
+        if not p.shape == qo.shape == qc.shape or p.ndim != 2:
+            raise ValueError("model, opening and closing prices must all be (n, K)")
+        d = p - qo
+        scale = np.abs(d).max(axis=1, keepdims=True)
+        s = np.divide(d, scale, out=np.zeros_like(d), where=scale > 0)
+        x = (s * (qc - qo)).sum(axis=1)
+        return (x, s.min(axis=1) - (s * qo).sum(axis=1)) if worst else x
+
+    def run(self, p_model, q_open, q_close, batches=None) -> np.ndarray:
+        """Feed events in time order (fair opening and closing prices, e.g. de-vigged odds). Returns the log e path."""
+        x, mw = self.moves(p_model, q_open, q_close, worst=True)
+        p, qo, qc = np.asarray(p_model, float), np.asarray(q_open, float), np.asarray(q_close, float)
+        k = np.argmax(p / np.maximum(qo, 1e-12), axis=1)  # the outcome the model likes most against the market
+        idx = np.arange(len(x))
+        self._fav_clv.extend((qc[idx, k] / np.maximum(qo[idx, k], 1e-12) - 1.0).tolist())
+        if batches is None:
+            starts = np.arange(len(x))
+        else:
+            if np.shape(batches) != (len(x),):
+                raise ValueError("batches must be one label per event")
+            starts = batch_bounds(batches)
+        ends = np.concatenate((starts[1:], [len(x)]))
+        logL = math.log(len(self.shares))
+        for a, b in zip(starts, ends):
+            m = float(x[a:b].mean())
+            cmax = min(1.0 / max(-float(mw[a:b].mean()), 1e-12), 1e6)
+            with np.errstate(divide="ignore"):
+                self._logw += np.log(np.maximum(1.0 + self.shares * cmax * m, 0.0))
+            self.cs.update(m)
+            self.log_e = float(logsumexp(self._logw) - logL)
+            self.max_log_e = max(self.max_log_e, self.log_e)
+            prev = self.path[-1] if self.path else 0.0
+            self.path.extend([prev] * (b - a - 1) + [self.log_e])
+            self.batches += 1
+        self.t += len(x)
+        self._x.extend(x.tolist())
+        return np.asarray(self.path)
+
+    @property
+    def anytime_p(self) -> float:
+        return min(1.0, math.exp(-self.max_log_e))
+
+    @property
+    def rejected(self) -> bool:
+        return self.max_log_e >= math.log(1.0 / self.alpha)
+
+    def summary(self) -> dict:
+        x = np.asarray(self._x)
+        lo, hi = self.cs.interval
+        return {"events": self.t, "batches": self.batches, "log_e": self.log_e, "max_log_e": self.max_log_e,
+                "anytime_p": self.anytime_p, "rejected_at_alpha": self.rejected, "alpha": self.alpha,
+                "mean_move_towards_model": float(x.mean()) if x.size else 0.0,
+                "move_cs": [lo, hi], "share_moving_towards_model": float((x > 0).mean()) if x.size else 0.0,
+                "mean_clv_top_pick": float(np.mean(self._fav_clv)) if self._fav_clv else 0.0,
+                "note": "null: the fair price is a martingale from forecast time to the close; needs no results"}
+
+
+@dataclass
 class KellyWealthEProcess:
     """Anytime-valid test of "this model can make money at the odds actually on offer" (margin included).
 

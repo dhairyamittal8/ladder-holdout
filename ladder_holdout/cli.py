@@ -103,7 +103,7 @@ def _load_referee(path: str, need_outcome: bool = True):
         mk, kw = None, "odds"
     else:
         raise SystemExit(f"need odds_<k> or market_<k> columns for every model suffix {sfx}"
-                         " (or odds_<bookmaker>_<k> for one or more bookmakers)")
+                         " (or odds_<bookmaker>_<k> for one or more bookmakers; optional close_<k> for closing odds)")
     p = np.array([[float(r[f"model_{k}"]) for k in sfx] for r in rows])
     if mk is None:
         m = {b: np.array([[float(r[f"odds_{b}_{k}"]) for k in sfx] for r in rows]) for b in books}
@@ -115,6 +115,8 @@ def _load_referee(path: str, need_outcome: bool = True):
         out["periods"] = [r["period"] for r in rows]
     if "batch" in cols:
         out["batches"] = [r["batch"] for r in rows]
+    if all(f"close_{k}" in cols for k in sfx):
+        out["closing"] = np.array([[float(r[f"close_{k}"]) for k in sfx] for r in rows])
     return p, y, out
 
 
@@ -176,6 +178,7 @@ def run_edgemap(path: str, null: str = "robust", alpha: float = 0.05) -> dict:
     from .edgemap import edge_map
     from .eprocess import NullFamily
     p, y, market = _load_referee(path)
+    market.pop("closing", None)
     fam = {"point": NullFamily.point, "power": NullFamily.power, "shin": NullFamily.shin, "robust": NullFamily.robust}[null]()
     return edge_map(p, y, alpha=alpha, null=fam, **market)
 
@@ -187,6 +190,7 @@ def run_detect(path: str, null: str = "point", alpha: float = 0.05, horizon: int
     p, y, market = _load_referee(path)
     market.pop("periods", None)
     market.pop("batches", None)  # the detector settles one event at a time
+    market.pop("closing", None)
     if isinstance(market.get("odds"), dict):
         market["odds"] = next(iter(market["odds"].values()))  # the first bookmaker
     fam = {"point": NullFamily.point, "power": NullFamily.power, "shin": NullFamily.shin, "robust": NullFamily.robust}[null]()
@@ -393,6 +397,7 @@ def _main(argv=None) -> int:
         p, _, market = _load_referee(a.csv, need_outcome=False)
         market.pop("periods", None)
         market.pop("batches", None)
+        market.pop("closing", None)
         if isinstance(market.get("odds"), dict):
             market["odds"] = next(iter(market["odds"].values()))  # plan against the first bookmaker
         r = plan(p, alpha=a.alpha, null=a.null, max_changes=a.max_changes, horizon=a.horizon, sims=a.sims,
