@@ -149,7 +149,7 @@ With no edge anywhere, a third of these searches produce a "significant" winner.
 
 ![One simulated run of the live board: 150 models join over time; grey ones have no edge, blue ones do; the orange e-LOND bar steps down each time a model is certified](figures/leaderboard.png)
 
-The picture is the first simulated run (seed 0, not a chosen one), with each model's own null: 6 of the 22 real edges are certified and none of the 128 without an edge. Testing each model on its own at e = 20 (the dashed line) would have passed 18 real edges in this run, and also one model with no edge.
+The picture is the first simulated run (seed 0, not a chosen one), with the board null and at most 150 models: 6 of the 22 real edges are certified and none of the 128 without an edge. Testing each model on its own at e = 20 (the dashed line) would have passed 18 real edges in this run, and also one model with no edge.
 
 Testing every model on its own is valid one model at a time, but with 150 tries a false "win" appears in four runs out of five. e-LOND (Xu and Ramdas, 2024) gives each submission a share of the error budget and lowers every model's bar each time another model is certified; `ladder_holdout.multiple` makes it asynchronous, so a model is certified the moment its evidence clears its current bar, and the guarantee needs no independence between models.
 
@@ -182,6 +182,8 @@ On the demo record (`examples/out/demo_forecasts.csv`) only "all" is certified (
 | e-process from day one, e ≥ 20 | 3.6% | 21% | 1,824 |
 | Same e-process on the last two seasons only, e ≥ 20 (no guarantee) | **15.2%** | 89% | 734 |
 | **Change detector, false alarms ≤ 5% over the run** | **2.2%** | **91%** | 1,236 |
+
+![One simulated run: the edge starts at match 2,280; the change detector crosses its alarm level at about match 3,500 and stays above it, the rolling window crosses earlier but also wanders back and forth, and the day-one e-process never gets there](figures/edge_onset.png)
 
 The day-one test is valid but misses four late edges out of five within the run. The rolling window notices sooner, but it raises a false alarm in 15% of runs with no edge at all, three times its nominal 5%, because thousands of overlapping windows each get 5%. The detector keeps the guarantee and finds 91% of late edges; it dates the start of the edge to within a median of 112 matches.
 

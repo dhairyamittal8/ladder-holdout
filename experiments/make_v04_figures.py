@@ -241,7 +241,50 @@ def leaderboard() -> None:
     plt.close(fig)
 
 
+def edge_onset() -> None:
+    """The first run of experiments/edge_onset.py's late-edge world: three alarms, each relative to its own level."""
+    sys.path.insert(0, str(ROOT / "experiments"))
+    import edge_onset as eo
+
+    from ladder_holdout.detect import EdgeOnsetDetector
+    from ladder_holdout.eprocess import MarketEProcess
+
+    model, y, mkt, nu = eo.world(5000, True)  # the first seed of the late-edge world, not a chosen one
+    n = len(y)
+    day_one = (MarketEProcess().run(model, y, market_probs=mkt) - math.log(20)) / math.log(10)
+    rolling = (eo.rolling_log_e(model, y, mkt, eo.WINDOW) - math.log(20)) / math.log(10)
+    det = EdgeOnsetDetector(horizon=n)
+    detector = (det.run(model, y, market_probs=mkt) - det.log_threshold) / math.log(10)
+    fig, ax = plt.subplots(figsize=(7.4, 3.6))
+    x = np.arange(n)
+    ax.axvspan(nu, n, color="#f2f7fd", lw=0)
+    ax.plot(x, day_one, color=INK2, lw=1.0)
+    ax.plot(x, rolling, color=ORANGE, lw=1.0)
+    ax.plot(x, detector, color=BLUE, lw=1.6)
+    ax.axhline(0, color=INK, lw=0.8, ls="--")
+    for path, col in ((day_one, INK2), (rolling, ORANGE), (detector, BLUE)):
+        hit = np.nonzero(path >= 0)[0]
+        if len(hit):
+            ax.plot(hit[0], 0, "o", color=col, ms=5, mec="white", mew=0.8, zorder=5)
+    ax.text(nu + 20, ax.get_ylim()[1] * 0.92 if ax.get_ylim()[1] > 0 else 0.5, "edge starts here", color=INK, fontsize=8,
+            va="top")
+    ax.text(n * 1.01, detector[-1], "change detector\n(false alarms <= 5%)", color=BLUE, fontsize=8, va="center")
+    ax.text(n * 1.01, rolling[-1], "last two seasons only\n(no guarantee)", color=ORANGE, fontsize=8, va="center")
+    ax.text(n * 1.01, day_one[-1], "e-process from day one", color=INK2, fontsize=8, va="center")
+    ax.set_xlim(0, n * 1.25)
+    ax.set_xticks(range(0, n + 1, 1000))
+    ax.spines["bottom"].set_bounds(0, n)
+    ax.set_xlabel("match")
+    ax.set_ylabel("log10 of statistic / its alarm level")
+    ax.set_title("An edge that starts halfway: each rule alarms when its line crosses 0 (one simulated run)",
+                 loc="left", fontsize=10)
+    fig.tight_layout()
+    fig.savefig(FIG / "edge_onset.png", dpi=170)
+    plt.close(fig)
+
+
 if __name__ == "__main__":
+    edge_onset()
     leaderboard()
     peeking()
     evidence_paths()
